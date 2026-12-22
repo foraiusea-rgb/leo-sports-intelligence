@@ -3,7 +3,8 @@ import { listMarketBook } from "./betfair";
 
 type Link={id:string;fixture_id:string;event_id:string;market_id:string;market_type:string;selection_map_json:string};
 const uid=()=>crypto.randomUUID();
-const outcomeFor=(link:Link,selectionId:string)=>{try{return (JSON.parse(link.selection_map_json) as Record<string,string>)[selectionId]||null}catch{return null}};
+export const outcomeForTest=(mappingJson:string,selectionId:string):string|null=>{try{return (JSON.parse(mappingJson) as Record<string,string>)[selectionId]||null}catch{return null}};
+const outcomeFor=(link:Link,selectionId:string)=>outcomeForTest(link.selection_map_json,selectionId);
 export async function captureBetfairFixture(env:Env,fixtureId:string,now=new Date()){
  const rows=await env.DB.prepare("SELECT * FROM betfair_market_links WHERE fixture_id=? AND mapping_status='CONFIRMED' ORDER BY market_type").bind(fixtureId).all();
  const links=(rows.results||[]) as unknown as Link[];
