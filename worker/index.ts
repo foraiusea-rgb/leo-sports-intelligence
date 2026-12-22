@@ -244,7 +244,7 @@ async function api(request:Request,env:Env):Promise<Response>{
    .bind(b.model_version.trim(),b.sport.toUpperCase(),b.market_family.toUpperCase(),JSON.stringify(b.validation),now).run();
   return json({ok:true,status:"CANDIDATE",note:"Candidate registered only. No automatic promotion or production model switch occurs."});
  }
- if(path==="/api/admin/models"&&request.method==="GET"){
+ if(path==="/api/models/validation-history"&&request.method==="GET"){\n  const sport=url.searchParams.get("sport"),market=url.searchParams.get("market"),limit=Math.min(100,Math.max(1,Number(url.searchParams.get("limit"))||20));\n  if(sport&&!["FOOTBALL","CRICKET"].includes(sport))return json({error:"sport must be FOOTBALL or CRICKET."},400);\n  const rows=await env.DB.prepare("SELECT id,candidate_version,baseline_version,sport,market,sample_size,candidate_brier,baseline_brier,candidate_log_loss,baseline_log_loss,candidate_wins,created_at FROM model_validation_runs WHERE (? IS NULL OR sport=?) AND (? IS NULL OR market=?) ORDER BY created_at DESC LIMIT ?").bind(sport,sport,market,market,limit).all();\n  return json({runs:rows.results||[],note:"Historical validation records only; candidate_wins means both Brier score and log loss improved. No model is promoted automatically."});\n }\n if(path==="/api/admin/models"&&request.method==="GET"){
   const rows=await env.DB.prepare("SELECT * FROM model_registry ORDER BY created_at DESC LIMIT 100").all();return json({models:rows.results||[]});
  }
 
