@@ -4,6 +4,7 @@ import { listMarketCatalogue } from "./betfair";
 import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
+import { evaluateRows } from "./evaluation";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
@@ -73,7 +74,12 @@ async function api(request:Request,env:Env):Promise<Response>{
   await audit(env,"PREDICTION_SNAPSHOT_CREATED","run",runId,`Stored ${saved.length} outcomes`);return json({run_id:runId,prediction_ids:saved,model_version:version,warning:"Baseline model only. Market blend uses a fixed 50/50 weight and is not trained."});
  }
  if(path==="/api/predictions"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 500").all();return json({predictions:r.results});}
- if(path==="/api/metrics"&&request.method==="GET"){return json({message:"Evaluation endpoint scaffold. Add verified outcomes, then implement market-specific scoring with aligned outcome labels.",metrics:[]});}
+ if(path==="/api/metrics"&&request.method==="GET"){
+  const r=await env.DB.prepare("SELECT p.fixture_id,p.run_id,p.sport,p.market,p.outcome,p.final_probability,p.model_version,f.start_time,rs.home_score,rs.away_score FROM predictions p JOIN fixtures f ON f.id=p.fixture_id JOIN results rs ON rs.fixture_id=p.fixture_id WHERE rs.verified=1 AND p.created_at < f.start_time ORDER BY f.start_time DESC LIMIT 50000").all();
+  const rows=(r.results||[]) as any[];
+  const metrics=evaluateRows(rows.map(x=>({fixture_id:String(x.fixture_id),run_id:String(x.run_id),sport:String(x.sport),market:String(x.market),outcome:String(x.outcome),final_probability:x.final_probability===null?null:Number(x.final_probability),model_version:String(x.model_version),start_time:String(x.start_time),home_score:x.home_score===null?null:Number(x.home_score),away_score:x.away_score===null?null:Number(x.away_score)})));
+  return json({metrics,eligible_prediction_rows:rows.length,eligibility:"verified results and snapshots created strictly before kickoff",note:"Football 1X2, Over/Under 2.5 and BTTS only. Cricket and unsupported markets are withheld."});
+ }
  if(path==="/api/paper/record"&&request.method==="POST"){
   const b:any=await request.json();if(!b.prediction_id||!Number.isFinite(b.simulated_stake)||b.simulated_stake<=0||!Number.isFinite(b.simulated_odds)||b.simulated_odds<=1)return json({error:"Prediction, positive simulated stake and decimal odds > 1 required."},400);
   const p=await env.DB.prepare("SELECT id FROM predictions WHERE id=?").bind(b.prediction_id).first();if(!p)return json({error:"Prediction not found."},404);
