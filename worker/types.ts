@@ -5,4 +5,5 @@ export interface Env {
   BETFAIR_APP_KEY?: string;
   BETFAIR_SESSION_TOKEN?: string;
   APP_ADMIN_PASSWORD?: string;
+  INGESTION_TOKEN?: string;
 }

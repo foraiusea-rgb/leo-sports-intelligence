@@ -1,12 +1,16 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
 import { listMarketCatalogue } from "./betfair";
+import { handleIngestion } from "./ingestion";
+import { handleCricketIngestion } from "./cricket-ingestion";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
 async function audit(env:Env,action:string,type?:string,entity?:string,detail?:string){await env.DB.prepare("INSERT INTO audit_log(id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?)").bind(id(),action,type||null,entity||null,detail||null).run();}
 async function api(request:Request,env:Env):Promise<Response>{
  const url=new URL(request.url),path=url.pathname;
+ const ingestionResponse=await handleIngestion(request,env);if(ingestionResponse)return ingestionResponse;
+ const cricketResponse=await handleCricketIngestion(request,env);if(cricketResponse)return cricketResponse;
  if(path==="/api/health")return json({ok:true,app:"Leo Sports Intelligence",mode:"research-and-paper-only",ordersEnabled:false,timezone:"Europe/Dublin"});
  if(path==="/api/fixtures"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM fixtures ORDER BY start_time ASC LIMIT 500").all();return json({fixtures:r.results});}
  if(path==="/api/fixtures"&&request.method==="POST"){
