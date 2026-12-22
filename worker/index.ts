@@ -1,6 +1,7 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
 import { listMarketCatalogue, listMarketBook } from "./betfair";
+import { captureBetfairFixture } from "./betfair-history";
 import { explainWithOpenRouter } from "./openrouter";
 import { runScheduledIngestion } from "./ingestion-scheduler";
 import { handleIngestion } from "./ingestion";
@@ -158,6 +159,32 @@ async function api(request:Request,env:Env):Promise<Response>{
  if(path==="/api/admin/models"&&request.method==="GET"){
   const rows=await env.DB.prepare("SELECT * FROM model_registry ORDER BY created_at DESC LIMIT 100").all();return json({models:rows.results||[]});
  }
+
+ if(path==="/api/betfair/mappings"&&(request.method==="GET"||request.method==="POST")){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  if(request.method==="GET"){const q=await env.DB.prepare("SELECT * FROM betfair_market_links ORDER BY updated_at DESC LIMIT 500").all();return json({mappings:q.results||[]});}
+  const b:any=await request.json().catch(()=>({}));
+  const fixture=await env.DB.prepare("SELECT id FROM fixtures WHERE id=? AND sport='FOOTBALL'").bind(b.fixture_id).first();
+  const allowed=["MATCH_ODDS","OVER_UNDER_25","BOTH_TEAMS_TO_SCORE"];
+  if(!fixture||typeof b.event_id!=="string"||typeof b.market_id!=="string"||!allowed.includes(b.market_type)||!b.selection_map||typeof b.selection_map!=="object"||Array.isArray(b.selection_map))return json({error:"Valid football fixture, event_id, market_id, market_type and selection_map are required."},400);
+  const pairs=Object.entries(b.selection_map as Record<string,unknown>);
+  if(!pairs.length||pairs.length>10||pairs.some(([k,v])=>!/^\\d+$/.test(k)||typeof v!=="string"||!v.trim()))return json({error:"selection_map must contain 1–10 numeric selection IDs mapped to outcome labels."},400);
+  const now=new Date().toISOString(),linkId=id();
+  await env.DB.prepare("INSERT INTO betfair_market_links(id,fixture_id,event_id,market_id,market_type,selection_map_json,mapping_status,created_at,updated_at) VALUES(?,?,?,?,?,?,'CONFIRMED',?,?) ON CONFLICT(fixture_id,market_id) DO UPDATE SET event_id=excluded.event_id,market_type=excluded.market_type,selection_map_json=excluded.selection_map_json,mapping_status='CONFIRMED',updated_at=excluded.updated_at")
+   .bind(linkId,b.fixture_id,b.event_id,b.market_id,b.market_type,JSON.stringify(b.selection_map),now,now).run();
+  return json({ok:true,note:"Mapping saved as operator-confirmed. Verify each selection ID and outcome before capture."});
+ }
+ if(path==="/api/betfair/capture"&&request.method==="POST"){
+  const b:any=await request.json().catch(()=>({}));if(typeof b.fixture_id!=="string")return json({error:"fixture_id is required."},400);
+  try{return json(await captureBetfairFixture(env,b.fixture_id));}catch(e){return json({error:(e as Error).message},503)}
+ }
+ if(path==="/api/betfair/history"&&request.method==="GET"){
+  const fixtureId=url.searchParams.get("fixture_id");if(!fixtureId)return json({error:"fixture_id is required."},400);
+  const limit=Math.min(500,Math.max(1,Number(url.searchParams.get("limit"))||100));
+  const q=await env.DB.prepare("SELECT market,outcome,decimal_odds,source,captured_at,market_id,selection_id,market_status,total_matched FROM market_prices WHERE fixture_id=? AND source='BETFAIR' ORDER BY captured_at DESC LIMIT ?").bind(fixtureId,limit).all();
+  return json({fixture_id:fixtureId,snapshots:q.results||[],chronological_order:"newest-first"});
+ }
+
  if(path==="/api/betfair/snapshot"&&request.method==="POST"){
   const b:any=await request.json().catch(()=>({}));if(typeof b.fixture_id!=="string")return json({error:"fixture_id is required."},400);
   const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='FOOTBALL'").bind(b.fixture_id).first();
@@ -206,6 +233,12 @@ export default {
   if(minute==="00"&&hour==="02"){
    const slot=`${get("year")}-${get("month")}-${get("day")}-02:00`;
    ctx.waitUntil(runScheduledIngestion(env,slot));
+  }
+
+  if(minute==="00"&&(hour==="06"||hour==="14")){
+   const now=new Date(),until=new Date(now.getTime()+48*60*60*1000);
+   const due=await env.DB.prepare("SELECT DISTINCT f.id FROM fixtures f JOIN betfair_market_links l ON l.fixture_id=f.id WHERE f.sport='FOOTBALL' AND f.start_time>? AND f.start_time<=? AND l.mapping_status='CONFIRMED' ORDER BY f.start_time ASC LIMIT 20").bind(now.toISOString(),until.toISOString()).all();
+   for(const row of (due.results||[]) as any[])ctx.waitUntil(captureBetfairFixture(env,String(row.id)).catch(()=>null));
   }
   if(minute==="00"&&(hour==="07"||hour==="15")){const slot=`${get("year")}-${get("month")}-${get("day")}-${hour}:00`;ctx.waitUntil(runScheduledAnalysis(env,slot));}
  }

@@ -11,7 +11,7 @@ export async function listMarketCatalogue(env:Env, filter:Record<string,unknown>
       "Content-Type":"application/json",
       "Accept":"application/json"
     },
-    body:JSON.stringify([{jsonrpc:"2.0",method:"SportsAPING/v1.0/listMarketCatalogue",params:{filter,marketProjection:["EVENT","COMPETITION","MARKET_DESCRIPTION"],maxResults:"100"},id:1}])
+    body:JSON.stringify([{jsonrpc:"2.0",method:"SportsAPING/v1.0/listMarketCatalogue",params:{filter,marketProjection:["EVENT","COMPETITION","MARKET_DESCRIPTION","RUNNER_DESCRIPTION"],maxResults:"100"},id:1}])
   });
   if(!response.ok) throw new Error(`Betfair API returned HTTP ${response.status}`);
   const payload:any=await response.json();
