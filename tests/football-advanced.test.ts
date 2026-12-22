@@ -18,7 +18,7 @@ describe("advanced football model",()=>{
   const asian=markets.find(x=>x.market==="ASIAN_HANDICAP"&&x.line===-0.5)!;
   const european=markets.find(x=>x.market==="EUROPEAN_HANDICAP"&&x.line===0)!;
   expect(asian.outcomes.find(x=>x.outcome==="PUSH")?.probability).toBe(0);
-  expect(european.outcomes.map(x=>x.probability)).toEqual(expect.arrayContaining([expect.any(Number)]));
+  expect(european.outcomes.find(x=>x.outcome==="DRAW")?.probability).toBeCloseTo(deriveAdvancedMarkets(matrix).markets[0].outcomes.find(x=>x.outcome==="DRAW")!.probability,10);
  });
 
  it("rejects inadequate team history",()=>expect(()=>estimateExpectedGoals({home:[],away:[],leagueHomeGoals:1.5,leagueAwayGoals:1.2,leagueHomeXg:0,leagueAwayXg:0})).toThrow());
