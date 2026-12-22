@@ -9,7 +9,6 @@ const CRICSHEET_ARCHIVES: Record<string,string> = {
 };
 const json = (body:unknown,status=200) => new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const uid = () => crypto.randomUUID();
-const asObject = (value:any) => value && typeof value==="object" ? value : {};
 
 async function authorized(request:Request,env:Env) {
   const token=env.INGESTION_TOKEN;
@@ -43,7 +42,7 @@ function sumShotStats(events:any[]) {
     const xg=Number(event?.shot?.statsbomb_xg);
     if(Number.isFinite(xg))s.xg+=xg;
     const outcome=event?.shot?.outcome?.name;
-    if(["Goal","Saved","Saved to Post","Saved Off Target"].includes(outcome))s.onTarget++;
+    if(["Goal","Saved","Saved to Post"].includes(outcome))s.onTarget++;
     totals.set(team,s);
   }
   return [...totals.entries()].map(([team,v])=>({team,...v}));
