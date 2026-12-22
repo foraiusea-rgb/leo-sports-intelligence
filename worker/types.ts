@@ -6,4 +6,6 @@ export interface Env {
   BETFAIR_SESSION_TOKEN?: string;
   APP_ADMIN_PASSWORD?: string;
   INGESTION_TOKEN?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_MODEL?: string;
 }

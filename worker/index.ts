@@ -1,6 +1,7 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
-import { listMarketCatalogue } from "./betfair";
+import { listMarketCatalogue, listMarketBook } from "./betfair";
+import { explainWithOpenRouter } from "./openrouter";
 import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
@@ -110,6 +111,63 @@ async function api(request:Request,env:Env):Promise<Response>{
   const b:any=await request.json();if(!b.prediction_id||!Number.isFinite(b.simulated_stake)||b.simulated_stake<=0||!Number.isFinite(b.simulated_odds)||b.simulated_odds<=1)return json({error:"Prediction, positive simulated stake and decimal odds > 1 required."},400);
   const p=await env.DB.prepare("SELECT id FROM predictions WHERE id=?").bind(b.prediction_id).first();if(!p)return json({error:"Prediction not found."},404);
   const pid=id();await env.DB.prepare("INSERT INTO paper_positions(id,prediction_id,simulated_stake,simulated_odds) VALUES(?,?,?,?)").bind(pid,b.prediction_id,b.simulated_stake,b.simulated_odds).run();return json({paper_position_id:pid,real_money:false});
+ }
+ if(path==="/api/ai/explain"&&request.method==="POST"){
+  const raw=await request.text();if(raw.length>26000)return json({error:"Request body exceeds 26 KB."},413);
+  let b:any;try{b=JSON.parse(raw)}catch{return json({error:"Invalid JSON."},400)}
+  if(!["fixture","prediction_run","metrics"].includes(b.subject_type)||!b.facts||typeof b.facts!=="object"||Array.isArray(b.facts))return json({error:"subject_type and a facts object are required."},400);
+  try{
+   const result=await explainWithOpenRouter(env,{subject_type:b.subject_type,subject_id:typeof b.subject_id==="string"?b.subject_id:undefined,facts:b.facts});
+   const explanationId=id(),created=new Date().toISOString();
+   await env.DB.prepare("INSERT INTO ai_explanations(id,subject_type,subject_id,provider,model,prompt_version,input_hash,explanation,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+    .bind(explanationId,b.subject_type,b.subject_id||null,result.provider,result.model,result.promptVersion,result.inputHash,result.explanation,created).run();
+   return json({id:explanationId,...result,role:"explanation-only",note:"AI does not calculate or alter model probabilities."});
+  }catch(e){return json({error:(e as Error).message},503)}
+ }
+ if(path==="/api/data/health"&&request.method==="GET"){
+  const rows=await env.DB.prepare("SELECT source,last_success_at,last_failure_at,last_error,consecutive_failures,updated_at FROM source_health ORDER BY source").all();
+  const imports=await env.DB.prepare("SELECT source,status,started_at,completed_at,records_seen,records_imported,records_skipped,error FROM data_imports ORDER BY started_at DESC LIMIT 20").all();
+  return json({sources:rows.results||[],recentImports:imports.results||[],coverageNote:"Source health reflects recorded imports only; it is not proof of complete league coverage."});
+ }
+ if(path==="/api/admin/models/candidate"&&request.method==="POST"){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  const b:any=await request.json().catch(()=>({}));
+  if(typeof b.model_version!=="string"||!b.model_version.trim()||typeof b.sport!=="string"||typeof b.market_family!=="string"||!b.validation||typeof b.validation!=="object")return json({error:"model_version, sport, market_family and validation evidence are required."},400);
+  const now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO model_registry(model_version,sport,market_family,status,validation_json,created_at) VALUES(?,?,?,'CANDIDATE',?,?)")
+   .bind(b.model_version.trim(),b.sport.toUpperCase(),b.market_family.toUpperCase(),JSON.stringify(b.validation),now).run();
+  return json({ok:true,status:"CANDIDATE",note:"Candidate registered only. No automatic promotion or production model switch occurs."});
+ }
+ if(path==="/api/admin/models"&&request.method==="GET"){
+  const rows=await env.DB.prepare("SELECT * FROM model_registry ORDER BY created_at DESC LIMIT 100").all();return json({models:rows.results||[]});
+ }
+ if(path==="/api/betfair/snapshot"&&request.method==="POST"){
+  const b:any=await request.json().catch(()=>({}));if(typeof b.fixture_id!=="string")return json({error:"fixture_id is required."},400);
+  const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='FOOTBALL'").bind(b.fixture_id).first();
+  if(!fixture)return json({error:"Football fixture not found."},404);
+  try{
+   const markets:any[]=await listMarketCatalogue(env,{textQuery:String(fixture.home_team),marketStartTime:{from:new Date().toISOString()},marketTypeCodes:["MATCH_ODDS","OVER_UNDER_25","BOTH_TEAMS_TO_SCORE"]});
+   const matched=markets.filter(m=>{const name=String(m.event?.name||"").toLowerCase();return name.includes(String(fixture.home_team).toLowerCase())&&name.includes(String(fixture.away_team).toLowerCase());});
+   if(!matched.length)return json({fixture_id:fixture.id,captured:0,unmatched:markets.length,note:"No unambiguous Betfair event matched both team names; no prices were stored."},200);
+   const books:any[]=await listMarketBook(env,matched.map(m=>String(m.marketId)));
+   const byId=new Map(books.map(x=>[String(x.marketId),x]));let captured=0;
+   for(const market of matched){
+    const book:any=byId.get(String(market.marketId));if(!book)continue;
+    const type=String(market.description?.marketType||"").toUpperCase();
+    const marketName=type==="MATCH_ODDS"?"1X2":type==="OVER_UNDER_25"?"OVER_2_5":type==="BOTH_TEAMS_TO_SCORE"?"BTTS":null;if(!marketName)continue;
+    for(const runner of book.runners||[]){
+     const catalogueRunner=(market.runners||[]).find((x:any)=>String(x.selectionId)===String(runner.selectionId));
+     const runnerName=String(catalogueRunner?.runnerName||"");let outcome:string|null=null;
+     if(marketName==="1X2"){if(runnerName.toLowerCase()===String(fixture.home_team).toLowerCase())outcome="HOME";else if(runnerName.toLowerCase()===String(fixture.away_team).toLowerCase())outcome="AWAY";else if(runnerName.toLowerCase()==="the draw")outcome="DRAW";}
+     else if(marketName==="OVER_2_5")outcome=/over/i.test(runnerName)?"OVER":/under/i.test(runnerName)?"UNDER":null;
+     else outcome=/yes/i.test(runnerName)?"YES":/no/i.test(runnerName)?"NO":null;
+     const price=runner.ex?.availableToBack?.[0]?.price;if(!outcome||!Number.isFinite(Number(price))||Number(price)<=1)continue;
+     await env.DB.prepare("INSERT INTO market_prices(id,fixture_id,market,outcome,decimal_odds,source,captured_at,market_id,selection_id,market_status,total_matched) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(id(),fixture.id,marketName,outcome,Number(price),"BETFAIR",new Date().toISOString(),String(market.marketId),String(runner.selectionId),String(book.status||"UNKNOWN"),Number(book.totalMatched)||null).run();captured++;
+    }
+   }
+   return json({fixture_id:fixture.id,markets_matched:matched.length,captured,source:"BETFAIR",mode:"read-only",warning:"Prices are snapshots at capture time; API delay applies and these are not closing prices."});
+  }catch(e){return json({error:(e as Error).message},503)}
  }
  if(path==="/api/betfair/markets"&&request.method==="GET"){
   try{const markets=await listMarketCatalogue(env,{eventTypeIds:[],marketStartTime:{from:new Date().toISOString()}});return json({markets,source:"Betfair Exchange API",mode:"read-only delayed key expected"});}catch(e){return json({error:(e as Error).message},503);}

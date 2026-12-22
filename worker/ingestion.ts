@@ -129,6 +129,13 @@ async function archiveCricsheet(request:Request,env:Env):Promise<Response> {
 }
 export async function handleIngestion(request:Request,env:Env):Promise<Response|null> {
   const path=new URL(request.url).pathname;
+  if(path==="/api/admin/ingest/discover"&&request.method==="GET"){
+    if(!await authorized(request,env))return json({error:"Unauthorized."},401);
+    const response=await fetch(`${STATS_BOMB_ROOT}/competitions.json`,{headers:{"user-agent":"Leo-Sports-Intelligence/phase-11"}});
+    if(!response.ok)return json({error:"StatsBomb competition discovery failed",status:response.status},502);
+    const rows:any=await response.json();if(!Array.isArray(rows))return json({error:"Unexpected competition catalogue format."},502);
+    return json({source:"StatsBomb Open Data",competitions:rows.map((x:any)=>({competition_id:x.competition_id,competition_name:x.competition_name,country_name:x.country_name,season_id:x.season_id,season_name:x.season_name,competition_gender:x.competition_gender,competition_youth:x.competition_youth})),count:rows.length,coverage:"Only competitions/seasons published in StatsBomb Open Data; this is not all global football."});
+  }
   if(path==="/api/admin/ingest/statsbomb"&&request.method==="POST")return importStatsBomb(request,env);
   if(path==="/api/admin/ingest/cricsheet"&&request.method==="POST")return archiveCricsheet(request,env);
   if(path==="/api/admin/imports"&&request.method==="GET") {
