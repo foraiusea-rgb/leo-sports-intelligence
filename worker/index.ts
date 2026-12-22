@@ -8,6 +8,7 @@ import { runScheduledIngestion } from "./ingestion-scheduler";
 import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
+import { simulateAdvancedCricket } from "./cricket-advanced";
 import { evaluateRows } from "./evaluation";
 import { runChronologicalBacktest } from "./backtest";
 import { benchmarkMarkets } from "./market-benchmark";
@@ -34,6 +35,28 @@ async function api(request:Request,env:Env):Promise<Response>{
  if(path==="/api/results"&&request.method==="POST"){
   const b:any=await request.json();if(!b.fixture_id||!Number.isFinite(b.home_score)||!Number.isFinite(b.away_score))return json({error:"Fixture and numeric scores required."},400);
   await env.DB.prepare("INSERT OR REPLACE INTO results(fixture_id,home_score,away_score,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?,?,?)").bind(b.fixture_id,b.home_score,b.away_score,JSON.stringify(b),b.verified?1:0,b.source||"MANUAL",new Date().toISOString()).run();await env.DB.prepare("UPDATE fixtures SET status='COMPLETED' WHERE id=?").bind(b.fixture_id).run();return json({ok:true});
+ }
+ if(path==="/api/cricket/advanced-analyse"&&request.method==="POST"){
+  const b:any=await request.json().catch(()=>({}));
+  if(typeof b.fixture_id!=="string")return json({error:"fixture_id is required."},400);
+  const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='CRICKET'").bind(b.fixture_id).first();
+  if(!fixture)return json({error:"Cricket fixture not found."},404);
+  const format=String(fixture.format||"").toUpperCase();
+  if(!["T20","ODI"].includes(format))return json({error:"Advanced limited-overs model supports T20 and ODI only. Test cricket is withheld pending multi-innings and time-to-draw modelling."},422);
+  const [homeRows,awayRows]=await Promise.all([
+   env.DB.prepare("SELECT ci.total_runs,ci.total_wickets,ci.legal_balls FROM cricket_innings ci JOIN fixtures f ON f.id=ci.fixture_id WHERE f.sport='CRICKET' AND f.competition=? AND f.format=? AND f.status='COMPLETED' AND ci.batting_team=? AND f.start_time<? AND f.id<>? ORDER BY f.start_time DESC LIMIT 300").bind(fixture.competition,format,fixture.home_team,fixture.start_time,fixture.id).all(),
+   env.DB.prepare("SELECT ci.total_runs,ci.total_wickets,ci.legal_balls FROM cricket_innings ci JOIN fixtures f ON f.id=ci.fixture_id WHERE f.sport='CRICKET' AND f.competition=? AND f.format=? AND f.status='COMPLETED' AND ci.batting_team=? AND f.start_time<? AND f.id<>? ORDER BY f.start_time DESC LIMIT 300").bind(fixture.competition,format,fixture.away_team,fixture.start_time,fixture.id).all()
+  ]);
+  const convert=(rows:any[])=>rows.map(x=>({runs:Number(x.total_runs),wickets:Number(x.total_wickets),legalBalls:Number(x.legal_balls)}));
+  let output;
+  try{output=simulateAdvancedCricket({format:format as "T20"|"ODI",homeInnings:convert((homeRows.results||[]) as any[]),awayInnings:convert((awayRows.results||[]) as any[]),simulations:Number(b.simulations)||20000,seed:Number(b.seed)||20261222});}
+  catch(e){return json({error:(e as Error).message,home_sample:(homeRows.results||[]).length,away_sample:(awayRows.results||[]).length},422);}
+  const runId=id(),now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"CRICKET_ADVANCED_BOOTSTRAP",now,now,"COMPLETED",output.modelVersion,JSON.stringify({fixture_id:fixture.id,format,history_cutoff:fixture.start_time})).run();
+  const saved=[];
+  for(const item of output.probabilities){const pid=id();await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(pid,runId,fixture.id,"CRICKET",output.market,item.outcome,item.probability,null,item.probability,item.probability>0?1/item.probability:null,null,null,0,"Experimental innings bootstrap; no toss/chase, opposition, venue, player, weather or DLS adjustment; not calibrated or approved.","PARTIAL",output.modelVersion,now).run();saved.push(pid);}
+  await audit(env,"CRICKET_ADVANCED_SNAPSHOT_CREATED","run",runId,JSON.stringify({fixture_id:fixture.id,format,home_sample:output.homeSampleSize,away_sample:output.awaySampleSize,simulations:output.simulations}));
+  return json({run_id:runId,prediction_ids:saved,...output,warning:"Experimental research baseline only; probabilities are not calibrated or approved."});
  }
  if(path==="/api/cricket/analyse"&&request.method==="POST"){
   const b:any=await request.json();
