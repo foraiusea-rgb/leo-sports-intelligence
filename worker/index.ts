@@ -1,5 +1,6 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
+import { estimateExpectedGoals, dixonColesScoreMatrix, deriveAdvancedMarkets } from "./football-advanced";
 import { listMarketCatalogue, listMarketBook } from "./betfair";
 import { captureBetfairFixture } from "./betfair-history";
 import { explainWithOpenRouter } from "./openrouter";
@@ -59,6 +60,32 @@ async function api(request:Request,env:Env):Promise<Response>{
   }
   await audit(env,"CRICKET_SIMULATION_SNAPSHOT_CREATED","run",runId,JSON.stringify({fixture_id:fixture.id,format,home_sample:output.homeSampleSize,away_sample:output.awaySampleSize,simulations:output.simulations}));
   return json({run_id:runId,prediction_ids:saved,...output,warning:"Experimental research baseline only; not calibrated, not an actionable recommendation, and not a production-quality cricket forecast."});
+ }
+
+ if(path==="/api/football/advanced-analyse"&&request.method==="POST"){
+  const b:any=await request.json().catch(()=>({}));
+  const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='FOOTBALL'").bind(b.fixture_id).first();
+  if(!fixture)return json({error:"Football fixture not found."},404);
+  const history=await env.DB.prepare("SELECT f.id,f.start_time,f.home_team,f.away_team,rs.home_score,rs.away_score,t.team_name,t.xg_for,opp.xg_for AS opponent_xg_for FROM fixtures f JOIN results rs ON rs.fixture_id=f.id JOIN team_match_stats t ON t.fixture_id=f.id AND t.source='STATSBOMB_OPEN_DATA' LEFT JOIN team_match_stats opp ON opp.fixture_id=f.id AND opp.source=t.source AND opp.team_name<>t.team_name WHERE f.sport='FOOTBALL' AND f.competition=? AND f.status='COMPLETED' AND rs.verified=1 AND f.start_time<? ORDER BY f.start_time DESC LIMIT 2000").bind(fixture.competition,fixture.start_time).all();
+  const rows=(history.results||[]) as any[];
+  const byFixture=new Map<string,any[]>();for(const row of rows){const a=byFixture.get(String(row.id))||[];a.push(row);byFixture.set(String(row.id),a);}
+  const home:any[]=[],away:any[]=[],leagueHomeXg:number[]=[],leagueAwayXg:number[]=[],leagueHomeGoals:number[]=[],leagueAwayGoals:number[]=[];
+  for(const pair of byFixture.values()){
+   const h=pair.find(x=>x.team_name===pair[0].home_team),a=pair.find(x=>x.team_name===pair[0].away_team);if(!h||!a)continue;
+   leagueHomeXg.push(Number(h.xg_for)||0);leagueAwayXg.push(Number(a.xg_for)||0);leagueHomeGoals.push(Number(h.home_score)||0);leagueAwayGoals.push(Number(a.away_score)||0);
+   const add=(dest:any[],row:any,venue:"HOME"|"AWAY",gf:number,ga:number)=>dest.push({venue,xgFor:row.xg_for===null?null:Number(row.xg_for),xgAgainst:row.opponent_xg_for===null?null:Number(row.opponent_xg_for),goalsFor:gf,goalsAgainst:ga});
+   add(home,h,"HOME",Number(h.home_score),Number(h.away_score));add(away,a,"AWAY",Number(a.away_score),Number(a.home_score));
+  }
+  const avg=(xs:number[])=>xs.length?xs.reduce((s,x)=>s+x,0)/xs.length:0;
+  try{
+   const rates=estimateExpectedGoals({home,away,leagueHomeGoals:avg(leagueHomeGoals),leagueAwayGoals:avg(leagueAwayGoals),leagueHomeXg:avg(leagueHomeXg),leagueAwayXg:avg(leagueAwayXg)});
+   const matrix=dixonColesScoreMatrix(rates.lambdaHome,rates.lambdaAway),derived=deriveAdvancedMarkets(matrix);
+   const runId=id(),now=new Date().toISOString(),version="football-xg-dixon-coles-0.1.0";
+   await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"ADVANCED_FOOTBALL_ANALYSIS",now,now,"COMPLETED",version,JSON.stringify({fixture_id:fixture.id,method:rates.method,history_cutoff:fixture.start_time})).run();
+   const saved=[];
+   for(const market of derived.markets)for(const outcome of market.outcomes){const pid=id();await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(pid,runId,fixture.id,"FOOTBALL",market.market,outcome.outcome,outcome.probability,null,outcome.probability,1/outcome.probability,null,null,0,"Experimental advanced model; pending chronological calibration and market validation.",fixture.data_quality,version,now).run();saved.push(pid);}
+   return json({run_id:runId,prediction_ids:saved,model_version:version,expected_goals:{home:rates.lambdaHome,away:rates.lambdaAway},history:{home_matches:rates.homeMatches,away_matches:rates.awayMatches},markets:derived.markets,top_correct_scores:derived.topCorrectScores,method:rates.method,withheld_markets:["CORNERS","CARDS","ASIAN_HANDICAP","EUROPEAN_HANDICAP","PLAYER_PROPS"],warning:"Experimental research snapshot only. No point-in-time injuries, lineups or player availability are included; not calibrated or approved."});
+  }catch(e){return json({error:(e as Error).message,history_rows:rows.length},422)}
  }
  if(path==="/api/analyse"&&request.method==="POST"){
   const b:any=await request.json();const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=?").bind(b.fixture_id).first();if(!fixture)return json({error:"Fixture not found."},404);
