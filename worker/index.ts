@@ -1,6 +1,7 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
 import { listMarketCatalogue } from "./betfair";
+import { handleIngestion } from "./ingestion";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
