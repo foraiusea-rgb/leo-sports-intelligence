@@ -32,17 +32,15 @@ function parseKickoff(match:any):string|null {
   return Number.isNaN(value.getTime())?null:value.toISOString();
 }
 function sumShotStats(events:any[]) {
-  const totals=new Map<string,{xg:number;shots:number;onTarget:number}>();
+  const totals=new Map<string,{xg:number;shots:number;onTarget:number;corners:number;yellowCards:number;redCards:number}>();
   for(const event of events) {
-    if(event?.type?.name!=="Shot")continue;
-    const team=event?.team?.name;
-    if(!team)continue;
-    const s=totals.get(team)||{xg:0,shots:0,onTarget:0};
-    s.shots++;
-    const xg=Number(event?.shot?.statsbomb_xg);
-    if(Number.isFinite(xg))s.xg+=xg;
-    const outcome=event?.shot?.outcome?.name;
-    if(["Goal","Saved","Saved to Post"].includes(outcome))s.onTarget++;
+    const team=event?.team?.name;if(!team)continue;
+    const s=totals.get(team)||{xg:0,shots:0,onTarget:0,corners:0,yellowCards:0,redCards:0};
+    const type=event?.type?.name;
+    if(type==="Shot"){s.shots++;const xg=Number(event?.shot?.statsbomb_xg);if(Number.isFinite(xg))s.xg+=xg;const outcome=event?.shot?.outcome?.name;if(["Goal","Saved","Saved to Post"].includes(outcome))s.onTarget++;}
+    if(type==="Pass"&&event?.pass?.type?.name==="Corner")s.corners++;
+    const card=String(event?.foul_committed?.card?.name||event?.bad_behaviour?.card?.name||"").toLowerCase();
+    if(card.includes("yellow"))s.yellowCards++;if(card.includes("red"))s.redCards++;
     totals.set(team,s);
   }
   return [...totals.entries()].map(([team,v])=>({team,...v}));
@@ -92,9 +90,9 @@ async function importStatsBomb(request:Request,env:Env):Promise<Response> {
       await env.DATA_BUCKET.put(key,JSON.stringify(events),{httpMetadata:{contentType:"application/json"}});
       const stats=sumShotStats(events);
       for(const s of stats) {
-        await env.DB.prepare(`INSERT INTO team_match_stats(id,fixture_id,team_name,source,metric_set,xg_for,shots,shots_on_target,raw_object_key,captured_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(fixture_id,team_name,source,metric_set) DO UPDATE SET xg_for=excluded.xg_for,shots=excluded.shots,shots_on_target=excluded.shots_on_target,raw_object_key=excluded.raw_object_key,captured_at=excluded.captured_at`)
-          .bind(uid(),actualFixtureId,s.team,"STATSBOMB_OPEN_DATA","SHOT_XG_V1",s.xg,s.shots,s.onTarget,key,new Date().toISOString()).run();
+        await env.DB.prepare(`INSERT INTO team_match_stats(id,fixture_id,team_name,source,metric_set,xg_for,shots,shots_on_target,corners_for,yellow_cards,red_cards,raw_object_key,captured_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(fixture_id,team_name,source,metric_set) DO UPDATE SET xg_for=excluded.xg_for,shots=excluded.shots,shots_on_target=excluded.shots_on_target,corners_for=excluded.corners_for,yellow_cards=excluded.yellow_cards,red_cards=excluded.red_cards,raw_object_key=excluded.raw_object_key,captured_at=excluded.captured_at`)
+          .bind(uid(),actualFixtureId,s.team,"STATSBOMB_OPEN_DATA","EVENT_STATS_V2",s.xg,s.shots,s.onTarget,s.corners,s.yellowCards,s.redCards,key,new Date().toISOString()).run();
       }
       imported++;
     }
