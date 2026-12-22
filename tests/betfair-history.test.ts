@@ -1,5 +1,5 @@
 import { describe,it,expect } from "vitest";
-import { outcomeForTest } from "../worker/betfair-history-test";
+import { outcomeForTest } from "../worker/betfair-history";
 describe("Betfair selection mapping",()=>{
  it("maps only explicitly configured selection IDs",()=>{
   expect(outcomeForTest('{"101":"HOME","102":"DRAW","103":"AWAY"}',"101")).toBe("HOME");
