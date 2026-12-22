@@ -41,3 +41,5 @@ Do not rate-limit scheduled Worker events as if they were inbound requests. Clou
 The GitHub Actions workflow runs the TypeScript build, model tests and historical import-runner checks. A successful CI run does not configure Cloudflare Access, secrets, rate limits, backups or production deployment; these are account-level operator steps.
 
 Validation note: JWT tests generate a local RSA key pair and exercise signed-token acceptance plus audience/expiry rejection without requiring production credentials.
+
+The test suite must pass before this pull request is merged.
