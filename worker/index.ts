@@ -5,6 +5,7 @@ import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
 import { evaluateRows } from "./evaluation";
+import { runChronologicalBacktest } from "./backtest";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
@@ -74,6 +75,19 @@ async function api(request:Request,env:Env):Promise<Response>{
   await audit(env,"PREDICTION_SNAPSHOT_CREATED","run",runId,`Stored ${saved.length} outcomes`);return json({run_id:runId,prediction_ids:saved,model_version:version,warning:"Baseline model only. Market blend uses a fixed 50/50 weight and is not trained."});
  }
  if(path==="/api/predictions"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 500").all();return json({predictions:r.results});}
+ if(path==="/api/backtest/football"&&request.method==="POST"){
+  const b:any=await request.json();
+  if(typeof b.competition!=="string"||!b.competition.trim())return json({error:"A competition name is required."},400);
+  const from=b.from===undefined?undefined:String(b.from),to=b.to===undefined?undefined:String(b.to);
+  if((from&&!Number.isFinite(Date.parse(from)))||(to&&!Number.isFinite(Date.parse(to))))return json({error:"from and to must be valid ISO date timestamps."},400);
+  if(from&&to&&from>=to)return json({error:"from must be earlier than to."},400);
+  const minTeam=Number(b.min_team_matches??3),minLeague=Number(b.min_league_matches??12);
+  if(!Number.isInteger(minTeam)||minTeam<1||minTeam>30||!Number.isInteger(minLeague)||minLeague<1||minLeague>500)return json({error:"History thresholds are outside allowed bounds."},400);
+  const q=await env.DB.prepare("SELECT f.id AS fixture_id,f.competition,f.start_time,f.home_team,f.away_team,rs.home_score,rs.away_score FROM fixtures f JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='FOOTBALL' AND f.status='COMPLETED' AND rs.verified=1 AND rs.home_score IS NOT NULL AND rs.away_score IS NOT NULL AND f.competition=? ORDER BY f.start_time ASC,f.id ASC LIMIT 5000").bind(b.competition.trim()).all();
+  const matches=(q.results||[]).map((x:any)=>({fixture_id:String(x.fixture_id),competition:String(x.competition),start_time:String(x.start_time),home_team:String(x.home_team),away_team:String(x.away_team),home_score:Number(x.home_score),away_score:Number(x.away_score)}));
+  const result=runChronologicalBacktest(matches,{from,to,minTeamMatches:minTeam,minLeagueMatches:minLeague});
+  return json({...result,source_rows:matches.length,competition:b.competition.trim(),warning:"Experimental historical baseline only. It uses past goals, not point-in-time xG, lineups, injuries or odds; metrics do not establish predictive edge."});
+ }
  if(path==="/api/metrics"&&request.method==="GET"){
   const r=await env.DB.prepare("SELECT p.fixture_id,p.run_id,p.sport,p.market,p.outcome,p.final_probability,p.model_version,f.start_time,rs.home_score,rs.away_score FROM predictions p JOIN fixtures f ON f.id=p.fixture_id JOIN results rs ON rs.fixture_id=p.fixture_id WHERE rs.verified=1 AND p.created_at < f.start_time ORDER BY f.start_time DESC LIMIT 50000").all();
   const rows=(r.results||[]) as any[];
