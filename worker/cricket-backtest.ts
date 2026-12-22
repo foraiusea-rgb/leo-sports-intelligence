@@ -31,7 +31,7 @@ export function runCricketChronologicalBacktest(fixtures:CricketBacktestFixture[
   if(!fixture.verified){skipped.unverified++;continue;}
   if(fixture.format!=="T20"&&fixture.format!=="ODI"){skipped.unsupportedFormat++;continue;}
   if(!Number.isFinite(Date.parse(fixture.startTime))||fixture.homeScore===null||fixture.awayScore===null||!Number.isFinite(fixture.homeScore)||!Number.isFinite(fixture.awayScore)){skipped.invalidResult++;continue;}
-  const prior=validInnings.filter(x=>x.competition===fixture.competition&&x.format===fixture.format&&x.startTime<fixture.startTime&&x.fixtureId!==fixture.id);
+  const prior=validInnings.filter(x=>x.competition===fixture.competition&&x.format===fixture.format&&x.startTime<fixture.startTime&&x.fixtureId!==fixture.id).sort((a,b)=>a.startTime.localeCompare(b.startTime));
   const home=prior.filter(x=>x.battingTeam===fixture.homeTeam).slice(-300);
   const away=prior.filter(x=>x.battingTeam===fixture.awayTeam).slice(-300);
   if(home.length<minimum||away.length<minimum){skipped.insufficientHistory++;continue;}
