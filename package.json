@@ -8,7 +8,8 @@
     "dev:worker": "wrangler dev",
     "build": "tsc -b && vite build",
     "deploy": "npm run build && wrangler deploy",
-    "typecheck": "tsc -b --pretty"
+    "typecheck": "tsc -b --pretty",
+    "test": "vitest run"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -21,6 +22,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.7.3",
     "vite": "^6.0.7",
-    "wrangler": "^3.101.0"
+    "wrangler": "^3.101.0",
+    "vitest": "^2.1.8"
   }
 }
