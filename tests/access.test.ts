@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {verifyAccessAssertion} from "../worker/access";
 afterEach(()=>vi.unstubAllGlobals());
-const enc=(value:unknown)=>btoa(unescape(encodeURIComponent(JSON.stringify(value)))).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+const enc=(value:unknown)=>btoa(unescape(encodeURIComponent(JSON.stringify(value)))).replaceAll("=","").split("+").join("-").split("/").join("_");
 describe("Cloudflare Access JWT verification",()=>{
  it("denies requests when Access is not configured or assertion is absent",async()=>{
   const request=new Request("https://example.test/api/fixtures");
