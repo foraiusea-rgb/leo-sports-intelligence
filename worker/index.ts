@@ -49,7 +49,7 @@ async function api(request:Request,env:Env):Promise<Response>{
   ]);
   const convert=(rows:any[])=>rows.map(x=>({runs:Number(x.total_runs),wickets:Number(x.total_wickets),legalBalls:Number(x.legal_balls)}));
   let output;
-  try{output=simulateAdvancedCricket({format,homeInnings:convert((homeRows.results||[]) as any[]),awayInnings:convert((awayRows.results||[]) as any[]),simulations:Number(b.simulations)||20000,seed:Number(b.seed)||20261222});}
+  try{output=simulateAdvancedCricket({format:format as "T20"|"ODI",homeInnings:convert((homeRows.results||[]) as any[]),awayInnings:convert((awayRows.results||[]) as any[]),simulations:Number(b.simulations)||20000,seed:Number(b.seed)||20261222});}
   catch(e){return json({error:(e as Error).message,home_sample:(homeRows.results||[]).length,away_sample:(awayRows.results||[]).length},422);}
   const runId=id(),now=new Date().toISOString();
   await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"CRICKET_ADVANCED_BOOTSTRAP",now,now,"COMPLETED",output.modelVersion,JSON.stringify({fixture_id:fixture.id,format,history_cutoff:fixture.start_time})).run();
