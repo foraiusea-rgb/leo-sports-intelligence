@@ -57,7 +57,7 @@ export async function handleCricketIngestion(request:Request,env:Env):Promise<Re
  const format=String(info?.match_type||"UNKNOWN").toUpperCase();
  const competition=String(info?.event?.name||info?.competition?.name||"Cricsheet");
  const suppliedName=request.headers.get("x-cricsheet-filename")||"";
- const filename=suppliedName.split(/[\\\\/]/).pop()||"";
+ const filename=suppliedName.split(/[\\/]/).pop()||"";
  const stableName=/^[A-Za-z0-9._-]{1,100}\\.json$/i.test(filename)?filename:null;
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
  const contentHash=Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,"0")).join("");
