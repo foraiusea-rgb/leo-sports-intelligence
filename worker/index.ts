@@ -2,6 +2,7 @@ import type { Env } from "./types";
 import { footballProbabilities } from "./math";
 import { listMarketCatalogue, listMarketBook } from "./betfair";
 import { explainWithOpenRouter } from "./openrouter";
+import { runScheduledIngestion } from "./ingestion-scheduler";
 import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
@@ -124,6 +125,22 @@ async function api(request:Request,env:Env):Promise<Response>{
    return json({id:explanationId,...result,role:"explanation-only",note:"AI does not calculate or alter model probabilities."});
   }catch(e){return json({error:(e as Error).message},503)}
  }
+ if(path==="/api/admin/ingestion-targets"&&request.method==="GET"){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  const rows=await env.DB.prepare("SELECT * FROM ingestion_targets ORDER BY active DESC,last_run_at ASC").all();
+  return json({targets:rows.results||[],policy:"One configured target page is imported per Dublin-local 02:00 slot; page size is capped at ten."});
+ }
+ if(path==="/api/admin/ingestion-targets"&&request.method==="POST"){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  const b:any=await request.json().catch(()=>({}));
+  const competition=Number(b.competition_id),season=Number(b.season_id),pageSize=Number(b.page_size??5),active=b.active===undefined?true:b.active;
+  if(!Number.isSafeInteger(competition)||competition<1||!Number.isSafeInteger(season)||season<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>10||typeof active!=="boolean")return json({error:"Positive integer competition_id and season_id, page_size 1–10 and boolean active are required."},400);
+  const now=new Date().toISOString(),targetId=id();
+  await env.DB.prepare("INSERT INTO ingestion_targets(id,source,competition_id,season_id,active,page_size,created_at,updated_at) VALUES(?,'STATSBOMB_OPEN_DATA',?,?,?,?,?,?) ON CONFLICT(source,competition_id,season_id) DO UPDATE SET active=excluded.active,page_size=excluded.page_size,updated_at=excluded.updated_at")
+   .bind(targetId,String(competition),String(season),active?1:0,pageSize,now,now).run();
+  const saved=await env.DB.prepare("SELECT * FROM ingestion_targets WHERE source='STATSBOMB_OPEN_DATA' AND competition_id=? AND season_id=?").bind(String(competition),String(season)).first();
+  return json({ok:true,target:saved,note:"The next daily ingestion slot will process one bounded page. No full-history import is started by this configuration call."});
+ }
  if(path==="/api/data/health"&&request.method==="GET"){
   const rows=await env.DB.prepare("SELECT source,last_success_at,last_failure_at,last_error,consecutive_failures,updated_at FROM source_health ORDER BY source").all();
   const imports=await env.DB.prepare("SELECT source,status,started_at,completed_at,records_seen,records_imported,records_skipped,error FROM data_imports ORDER BY started_at DESC LIMIT 20").all();
@@ -186,6 +203,10 @@ export default {
   const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Dublin",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
   const get=(t:string)=>parts.find(p=>p.type===t)?.value||"";
   const hour=get("hour"),minute=get("minute");
+  if(minute==="00"&&hour==="02"){
+   const slot=`${get("year")}-${get("month")}-${get("day")}-02:00`;
+   ctx.waitUntil(runScheduledIngestion(env,slot));
+  }
   if(minute==="00"&&(hour==="07"||hour==="15")){const slot=`${get("year")}-${get("month")}-${get("day")}-${hour}:00`;ctx.waitUntil(runScheduledAnalysis(env,slot));}
  }
 };
