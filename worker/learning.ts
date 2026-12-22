@@ -22,7 +22,7 @@ function score(groups:Map<string,Map<string,number>>,actuals:Map<string,string>,
 export function compareModelRows(rows:EvaluationRow[],market:string,candidate:string,baseline:string,minFixtures=100):ModelComparison{
  const labels=expected[market];if(!labels)throw new Error("Unsupported market for comparison.");
  const models=new Map<string,Map<string,Map<string,number>>>(),actuals=new Map<string,string>();
- for(const r of rows){if(r.sport!=="FOOTBALL"||r.market!==market||r.model_version!==candidate&&r.model_version!==baseline||r.home_score===null||r.away_score===null||!r.start_time||Date.parse(r.start_time)<=Date.parse(r.start_time))continue;
+ for(const r of rows){if(r.sport!=="FOOTBALL"||r.market!==market||r.model_version!==candidate&&r.model_version!==baseline||r.home_score===null||r.away_score===null)continue;
   const y=actual(market,r.home_score,r.away_score);if(y)actuals.set(r.fixture_id,y);
   const model=models.get(r.model_version)||new Map<string,Map<string,number>>(),fixture=model.get(r.fixture_id)||new Map<string,number>();fixture.set(r.outcome,Number(r.final_probability));model.set(r.fixture_id,fixture);models.set(r.model_version,model);
  }
