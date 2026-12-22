@@ -11,7 +11,7 @@ import { simulateCricketMatch } from "./cricket-model";
 import { simulateAdvancedCricket } from "./cricket-advanced";
 import { runCricketChronologicalBacktest } from "./cricket-backtest";
 import { evaluateRows } from "./evaluation";
-import { calibrationBins, compareModelRows } from "./learning";
+import { calibrationBins, compareModelRows, isPromotionEligible } from "./learning";
 import { runChronologicalBacktest } from "./backtest";
 import { benchmarkMarkets } from "./market-benchmark";
 import { runScheduledAnalysis } from "./scheduled-analysis";
@@ -254,7 +254,7 @@ async function api(request:Request,env:Env):Promise<Response>{
   const candidate=await env.DB.prepare("SELECT model_version,sport,market_family,status FROM model_registry WHERE model_version=?").bind(version).first() as any;
   if(!candidate||candidate.sport!==sport||candidate.market_family!==market||candidate.status!=="CANDIDATE")return json({error:"The requested model must exist as a CANDIDATE for this exact sport and market."},409);
   const evidence=await env.DB.prepare("SELECT id,sample_size,candidate_wins,candidate_brier,baseline_brier,candidate_log_loss,baseline_log_loss,created_at FROM model_validation_runs WHERE candidate_version=? AND baseline_version=? AND sport=? AND market=? ORDER BY created_at DESC LIMIT 1").bind(version,baseline,sport,market).first() as any;
-  if(!evidence||Number(evidence.candidate_wins)!==1||Number(evidence.sample_size)<100)return json({error:"Approval requires a recorded paired validation win on both Brier and log loss with at least 100 fixtures against the specified baseline."},409);
+  if(!isPromotionEligible(candidate,evidence,version,baseline,sport,market))return json({error:"Approval requires a matching candidate and recorded paired validation win on both Brier and log loss with at least 100 fixtures against the specified baseline."},409);
   const approved=await env.DB.prepare("SELECT model_version FROM model_registry WHERE sport=? AND market_family=? AND status='APPROVED'").bind(sport,market).all();
   const now=new Date().toISOString();
   const statements=[...(approved.results||[]).map((x:any)=>env.DB.prepare("UPDATE model_registry SET status='RETIRED' WHERE model_version=? AND status='APPROVED'").bind(x.model_version)),env.DB.prepare("UPDATE model_registry SET status='APPROVED',promoted_at=? WHERE model_version=? AND status='CANDIDATE'").bind(now,version),env.DB.prepare("INSERT INTO audit_log(id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?)").bind(id(),"MODEL_APPROVED","model",version,JSON.stringify({sport,market,baseline,validation_id:evidence.id,sample_size:evidence.sample_size}))];
