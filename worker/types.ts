@@ -8,4 +8,6 @@ export interface Env {
   INGESTION_TOKEN?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
 }
