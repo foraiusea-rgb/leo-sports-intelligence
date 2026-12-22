@@ -9,7 +9,7 @@ export function runChronologicalBacktest(matches:HistoricalMatch[],options:Backt
  const valid=matches.filter(m=>m.fixture_id&&m.competition&&m.home_team&&m.away_team&&Number.isFinite(Date.parse(m.start_time))&&Number.isInteger(m.home_score)&&Number.isInteger(m.away_score)&&m.home_score>=0&&m.away_score>=0).sort((a,b)=>a.start_time.localeCompare(b.start_time)||a.fixture_id.localeCompare(b.fixture_id));
  const history:HistoricalMatch[]=[];const predictions:BacktestResult["predictions"]=[];let insufficient=0,invalid=matches.length-valid.length,considered=0;
  for(const match of valid){
-  if(options.from&&match.start_time<options.from)continue;if(options.to&&match.start_time>=options.to)continue;considered++;
+  if(options.from&&match.start_time<options.from){history.push(match);continue;}if(options.to&&match.start_time>=options.to)break;considered++;
   const prior=history.filter(x=>x.competition===match.competition&&x.start_time<match.start_time);
   const teamRows=(team:string)=>prior.filter(x=>x.home_team===team||x.away_team===team);
   const homeHistory=teamRows(match.home_team),awayHistory=teamRows(match.away_team);
@@ -31,7 +31,7 @@ export function runChronologicalBacktest(matches:HistoricalMatch[],options:Backt
   const groups=new Map<string,typeof predictions>();for(const p of predictions.filter(x=>x.market===market)){const a=groups.get(p.fixture_id)||[];a.push(p);groups.set(p.fixture_id,a);}
   let brier=0,loss=0,count=0;
   for(const group of groups.values()){if(group.length!==(market==="1X2"?3:2))continue;const sum=group.reduce((s,p)=>s+p.probability,0);if(Math.abs(sum-1)>.01)continue;for(const p of group){const y=p.outcome===p.actual?1:0;brier+=(p.probability-y)**2; if(y)loss-=Math.log(Math.max(1e-15,p.probability));}count++;}
-  const dimensions=market==="1X2"?3:2;return {market,fixturesScored:count,brierScore:count?brier/count:0,logLoss:count?loss/count:0};
+  return {market,fixturesScored:count,brierScore:count?brier/count:0,logLoss:count?loss/count:0};
  });
  return {modelVersion:"football-rolling-goals-poisson-0.1.0",method:"Chronological walk-forward rolling team goals-for/goals-against Poisson baseline. Only earlier completed matches in the same competition are used; no xG, odds, injuries or future observations are used. Estimates are experimental.",fixturesConsidered:considered,fixturesScored:markets[0].fixturesScored,skipped:{insufficientHistory:insufficient,invalid},markets,predictions};
 }
