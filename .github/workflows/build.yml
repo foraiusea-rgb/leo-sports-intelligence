@@ -27,6 +27,8 @@ jobs:
         run: npm install
       - name: Build and typecheck
         run: npm run build
+      - name: Run model tests
+        run: npm test
       - name: Validate historical import runners
         run: |
           python -m py_compile scripts/http_retry.py scripts/import_cricsheet.py scripts/import_statsbomb.py
