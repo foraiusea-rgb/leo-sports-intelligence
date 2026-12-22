@@ -18,6 +18,10 @@ migrations_dir = "migrations"
 binding = "DATA_BUCKET"
 bucket_name = "leo-sports-intelligence-data"
 
+[vars]
+# Non-secret model selector; API key remains a Worker secret.
+OPENROUTER_MODEL = "openrouter/auto"
+
 # Hourly UTC trigger; worker checks Europe/Dublin local time (07:00 and 15:00)
 [triggers]
 crons = ["0 * * * *"]
