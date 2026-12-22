@@ -43,3 +43,5 @@ The GitHub Actions workflow runs the TypeScript build, model tests and historica
 Validation note: JWT tests generate a local RSA key pair and exercise signed-token acceptance plus audience/expiry rejection without requiring production credentials.
 
 The test suite must pass before this pull request is merged.
+
+JWT signature bytes are encoded using a base64url-safe transformation in the test helper.
