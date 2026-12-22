@@ -16,20 +16,20 @@ Set the token in your local shell (do not commit it or paste it into chat):
 Run from the repository root:
 
 ```bash
-python scripts/import_cricsheet.py --format all --limit 25
+python scripts/import_cricsheet.py --base-url https://YOUR-WORKER.workers.dev --format all --limit 25
 ```
 
-Supported formats: `all`, `tests`, `odis`, `t20s`. Start with a small limit (e.g. 25), inspect the returned match summaries and D1 usage, then continue without `--limit` when satisfied. Use a sensible delay to avoid hammering the API. Imports are repeat-safe for identical source JSON, but the current hash identity means a changed source JSON file can be treated as a new record; canonical Cricsheet IDs are a future improvement.
+Supported formats: `all`, `tests`, `odis`, `t20s`. Start with a small limit (e.g. 25), inspect the returned match summaries and D1 usage, then continue without `--limit` when satisfied. Use a sensible delay to avoid hammering the API. The runner passes each archive filename to the Worker. The filename becomes the stable source identity, so re-importing the same Cricsheet archive entry updates the existing match even if its JSON payload changes. Direct API uploads without a filename header fall back to a SHA-256 content identity.
 
 ## StatsBomb historical import
 
 The StatsBomb API importer remains bounded to at most 25 matches per Worker request. The runner pages through one competition/season:
 
 ```bash
-python scripts/import_statsbomb.py --competition-id 11 --season-id 90 --page-size 10 --max-matches 20
+python scripts/import_statsbomb.py --base-url https://YOUR-WORKER.workers.dev --competition-id 11 --season-id 90 --page-size 10 --max-matches 20
 ```
 
-The example IDs are illustrative only. Confirm actual IDs in StatsBomb's current `competitions.json` before running. Omit `--max-matches` to process all matches listed for that competition/season. This imports only competitions and seasons present in StatsBomb Open Data; it is not an all-leagues feed.
+Both runners require an explicit HTTPS `--base-url`; there is deliberately no guessed deployment hostname. Set it to the exact Worker URL shown in your Cloudflare dashboard. The clients retry transient network failures and HTTP 408/425/429/5xx responses with bounded exponential backoff and respect `Retry-After` where available. Permanent client errors are not retried.\n\nThe example IDs are illustrative only. Confirm actual IDs in StatsBomb's current `competitions.json` before running. Omit `--max-matches` to process all matches listed for that competition/season. This imports only competitions and seasons present in StatsBomb Open Data; it is not an all-leagues feed.
 
 ## Important operational limits
 
