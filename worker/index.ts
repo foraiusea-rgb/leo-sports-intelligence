@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import { verifyAccessAssertion } from "./access";
 import { footballProbabilities } from "./math";
 import { estimateExpectedGoals, dixonColesScoreMatrix, deriveAdvancedMarkets } from "./football-advanced";
 import { listMarketCatalogue, listMarketBook } from "./betfair";
@@ -15,7 +16,7 @@ import { runChronologicalBacktest } from "./backtest";
 import { benchmarkMarkets } from "./market-benchmark";
 import { runScheduledAnalysis } from "./scheduled-analysis";
 
-const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-frame-options":"DENY","referrer-policy":"no-referrer","permissions-policy":"camera=(), microphone=(), geolocation=()"}});
 const id=()=>crypto.randomUUID();
 async function audit(env:Env,action:string,type?:string,entity?:string,detail?:string){await env.DB.prepare("INSERT INTO audit_log(id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?)").bind(id(),action,type||null,entity||null,detail||null).run();}
 async function api(request:Request,env:Env):Promise<Response>{
@@ -291,6 +292,9 @@ export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url);
   if(url.pathname.startsWith("/api/")){
+   // Only the minimal health probe is public. Cloudflare Access must protect the
+   // site at the edge as well; the Worker independently verifies the signed JWT.
+   if(url.pathname!=="/api/health"&&!(await verifyAccessAssertion(request,env)))return json({error:"Unauthorized. Sign in through Cloudflare Access."},401);
    try{return await api(request,env)}catch(e){return json({error:"Server error",detail:(e as Error).message},500)}
   }
   return env.ASSETS.fetch(request);
