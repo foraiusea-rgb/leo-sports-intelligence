@@ -5,7 +5,7 @@ type Match={fixture_id:string;start_time:string;home_team:string;away_team:strin
 type Target={id:string;competition:string;home_team:string;away_team:string;start_time:string;data_quality:string};
 const uid=()=>crypto.randomUUID();
 
-function expectedGoals(target:Target,history:Match[],minTeam=3,minLeague=12){
+export function estimateScheduledFootballRates(target:Target,history:Match[],minTeam=3,minLeague=12){
  const prior=history.filter(m=>m.start_time<target.start_time);
  const home=prior.filter(m=>m.home_team===target.home_team||m.away_team===target.home_team);
  const away=prior.filter(m=>m.home_team===target.away_team||m.away_team===target.away_team);
@@ -36,7 +36,7 @@ export async function runScheduledAnalysis(env:Env,slot:string,now=new Date()){
   const target=raw as unknown as Target;
   const historyResult=await env.DB.prepare("SELECT f.id AS fixture_id,f.start_time,f.home_team,f.away_team,rs.home_score,rs.away_score FROM fixtures f JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='FOOTBALL' AND f.competition=? AND f.status='COMPLETED' AND rs.verified=1 AND rs.home_score IS NOT NULL AND rs.away_score IS NOT NULL AND f.start_time<? ORDER BY f.start_time DESC LIMIT 500").bind(target.competition,target.start_time).all();
   const history=(historyResult.results||[]).map((x:any)=>({fixture_id:String(x.fixture_id),start_time:String(x.start_time),home_team:String(x.home_team),away_team:String(x.away_team),home_score:Number(x.home_score),away_score:Number(x.away_score)}));
-  const rates=expectedGoals(target,history);
+  const rates=estimateScheduledFootballRates(target,history);
   if(!rates){skippedInsufficient++;continue;}
   const existingPred=await env.DB.prepare("SELECT id FROM predictions WHERE run_id=? AND fixture_id=? LIMIT 1").bind(runId,target.id).first();
   if(existingPred){skippedExisting++;continue;}
