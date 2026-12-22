@@ -38,4 +38,22 @@ describe("cricket learning diagnostics",()=>{
   ]).flat();
   expect(()=>compareModelRows(data,"CRICKET_MATCH_WIN","candidate","base",100)).toThrow(/Insufficient paired/);
  });
-});
+ it("uses explicit Cricsheet winner metadata for super-over outcomes",()=>{
+  const base=rows("base","super",[.4,.2,.4],150,150).map(x=>({...x,actual_outcome:"AWAY"}));
+  const candidate=rows("candidate","super",[.2,.1,.7],150,150).map(x=>({...x,actual_outcome:"AWAY"}));
+  const result=compareModelRows([...base,...candidate] as any,"CRICKET_MATCH_WIN","candidate","base",1);
+  expect(result.pairedFixtures).toBe(1);
+  expect(result.candidateWins).toBe(true);
+ });
+ it("excludes duplicate outcome labels from model comparison",()=>{
+  const base=rows("base","f1",[.4,.2,.4],180,150);
+  const candidate=rows("candidate","f1",[.8,.1,.1],180,150);
+  candidate.push({...candidate[0],final_probability:.2});
+  expect(()=>compareModelRows([...base,...candidate],"CRICKET_MATCH_WIN","candidate","base",1)).toThrow(/Insufficient paired/);
+ });
+ it("excludes incomplete candidate distributions from paired scoring",()=>{
+  const base=rows("base","f1",[.4,.2,.4],180,150);
+  const candidate=rows("candidate","f1",[.8,.1,.1],180,150).slice(0,2);
+  expect(()=>compareModelRows([...base,...candidate],"CRICKET_MATCH_WIN","candidate","base",1)).toThrow(/Insufficient paired/);
+ });
+ });
