@@ -129,6 +129,15 @@ async function api(request:Request,env:Env):Promise<Response>{
   const imports=await env.DB.prepare("SELECT source,status,started_at,completed_at,records_seen,records_imported,records_skipped,error FROM data_imports ORDER BY started_at DESC LIMIT 20").all();
   return json({sources:rows.results||[],recentImports:imports.results||[],coverageNote:"Source health reflects recorded imports only; it is not proof of complete league coverage."});
  }
+ if(path==="/api/admin/models/candidate"&&request.method==="POST"){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  const b:any=await request.json().catch(()=>({}));
+  if(typeof b.model_version!=="string"||!b.model_version.trim()||typeof b.sport!=="string"||typeof b.market_family!=="string"||!b.validation||typeof b.validation!=="object")return json({error:"model_version, sport, market_family and validation evidence are required."},400);
+  const now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO model_registry(model_version,sport,market_family,status,validation_json,created_at) VALUES(?,?,?,'CANDIDATE',?,?)")
+   .bind(b.model_version.trim(),b.sport.toUpperCase(),b.market_family.toUpperCase(),JSON.stringify(b.validation),now).run();
+  return json({ok:true,status:"CANDIDATE",note:"Candidate registered only. No automatic promotion or production model switch occurs."});
+ }
  if(path==="/api/admin/models"&&request.method==="GET"){
   const rows=await env.DB.prepare("SELECT * FROM model_registry ORDER BY created_at DESC LIMIT 100").all();return json({models:rows.results||[]});
  }
@@ -147,7 +156,8 @@ async function api(request:Request,env:Env):Promise<Response>{
     const type=String(market.description?.marketType||"").toUpperCase();
     const marketName=type==="MATCH_ODDS"?"1X2":type==="OVER_UNDER_25"?"OVER_2_5":type==="BOTH_TEAMS_TO_SCORE"?"BTTS":null;if(!marketName)continue;
     for(const runner of book.runners||[]){
-     const runnerName=String(runner.runnerName||"");let outcome:string|null=null;
+     const catalogueRunner=(market.runners||[]).find((x:any)=>String(x.selectionId)===String(runner.selectionId));
+     const runnerName=String(catalogueRunner?.runnerName||"");let outcome:string|null=null;
      if(marketName==="1X2"){if(runnerName.toLowerCase()===String(fixture.home_team).toLowerCase())outcome="HOME";else if(runnerName.toLowerCase()===String(fixture.away_team).toLowerCase())outcome="AWAY";else if(runnerName.toLowerCase()==="the draw")outcome="DRAW";}
      else if(marketName==="OVER_2_5")outcome=/over/i.test(runnerName)?"OVER":/under/i.test(runnerName)?"UNDER":null;
      else outcome=/yes/i.test(runnerName)?"YES":/no/i.test(runnerName)?"NO":null;
