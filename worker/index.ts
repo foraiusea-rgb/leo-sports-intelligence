@@ -10,6 +10,8 @@ import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
 import { simulateAdvancedCricket } from "./cricket-advanced";
 import { simulateCricketBallByBall } from "./cricket-ball-simulation";
+import { handleTestCricketAnalysis } from "./cricket-test-route";
+import { handleFootballEventAnalysis } from "./football-event-route";
 import { runCricketChronologicalBacktest } from "./cricket-backtest";
 import { evaluateRows } from "./evaluation";
 import { calibrationBins, compareModelRows, isPromotionEligible } from "./learning";
@@ -24,6 +26,8 @@ async function api(request:Request,env:Env):Promise<Response>{
  const url=new URL(request.url),path=url.pathname;
  const ingestionResponse=await handleIngestion(request,env);if(ingestionResponse)return ingestionResponse;
  const cricketResponse=await handleCricketIngestion(request,env);if(cricketResponse)return cricketResponse;
+ const testCricketResponse=await handleTestCricketAnalysis(request,env);if(testCricketResponse)return testCricketResponse;
+ const footballEventResponse=await handleFootballEventAnalysis(request,env);if(footballEventResponse)return footballEventResponse;
  if(path==="/api/health")return json({ok:true,app:"Leo Sports Intelligence",mode:"research-and-paper-only",ordersEnabled:false,timezone:"Europe/Dublin"});
  if(path==="/api/fixtures"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM fixtures ORDER BY start_time ASC LIMIT 500").all();return json({fixtures:r.results});}
  if(path==="/api/fixtures"&&request.method==="POST"){
