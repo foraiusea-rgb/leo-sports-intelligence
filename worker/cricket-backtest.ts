@@ -1,7 +1,7 @@
 import {simulateAdvancedCricket, type InningsObservation, type LimitedOversFormat} from "./cricket-advanced";
 export interface CricketBacktestFixture {
  id:string;competition:string;format:string;startTime:string;homeTeam:string;awayTeam:string;
- homeScore:number|null;awayScore:number|null;verified:boolean;
+ homeScore:number|null;awayScore:number|null;winner:string|null;verified:boolean;
 }
 export interface CricketBacktestInnings extends InningsObservation {
  fixtureId:string;competition:string;format:string;startTime:string;battingTeam:string;
@@ -36,7 +36,8 @@ export function runCricketChronologicalBacktest(fixtures:CricketBacktestFixture[
   const away=prior.filter(x=>x.battingTeam===fixture.awayTeam).slice(-300);
   if(home.length<minimum||away.length<minimum){skipped.insufficientHistory++;continue;}
   const output=simulateAdvancedCricket({format:fixture.format as LimitedOversFormat,homeInnings:home,awayInnings:away,simulations,seed:(options.seed??20261222)+index});
-  const actual=fixture.homeScore>fixture.awayScore?"HOME":fixture.homeScore<fixture.awayScore?"AWAY":"TIE";
+  const actual=fixture.winner===fixture.homeTeam?"HOME":fixture.winner===fixture.awayTeam?"AWAY":fixture.winner===null?(fixture.homeScore>fixture.awayScore?"HOME":fixture.homeScore<fixture.awayScore?"AWAY":"TIE"):null;
+  if(!actual){skipped.invalidResult++;continue;}
   rows.push({fixtureId:fixture.id,startTime:fixture.startTime,format:fixture.format as LimitedOversFormat,homeTeam:fixture.homeTeam,awayTeam:fixture.awayTeam,actual,probabilities:output.probabilities,homeHistory:home.length,awayHistory:away.length});
  }
  let brier=0,logLoss=0;
