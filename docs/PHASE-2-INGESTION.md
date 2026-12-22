@@ -30,7 +30,7 @@ Protect the application with Cloudflare Access before using it. The ingestion to
 
 All endpoints require `Authorization: Bearer <INGESTION_TOKEN>`.
 
-- `POST /api/admin/ingest/statsbomb` JSON body: `{"competition_id":<id>,"season_id":<id>,"limit":10}`
+- `POST /api/admin/ingest/statsbomb` JSON body: `{"competition_id":<id>,"season_id":<id>,"limit":10,"offset":0}`
 - `POST /api/admin/ingest/cricsheet` JSON body: `{"format":"all"}`, or `tests`, `odis`, `t20s`.
 - `GET /api/admin/imports` lists recent import jobs.
 
