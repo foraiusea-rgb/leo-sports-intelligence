@@ -9,6 +9,7 @@ import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
 import { simulateAdvancedCricket } from "./cricket-advanced";
+import { runCricketChronologicalBacktest } from "./cricket-backtest";
 import { evaluateRows } from "./evaluation";
 import { calibrationBins, compareModelRows } from "./learning";
 import { runChronologicalBacktest } from "./backtest";
@@ -36,6 +37,21 @@ async function api(request:Request,env:Env):Promise<Response>{
  if(path==="/api/results"&&request.method==="POST"){
   const b:any=await request.json();if(!b.fixture_id||!Number.isFinite(b.home_score)||!Number.isFinite(b.away_score))return json({error:"Fixture and numeric scores required."},400);
   await env.DB.prepare("INSERT OR REPLACE INTO results(fixture_id,home_score,away_score,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?,?,?)").bind(b.fixture_id,b.home_score,b.away_score,JSON.stringify(b),b.verified?1:0,b.source||"MANUAL",new Date().toISOString()).run();await env.DB.prepare("UPDATE fixtures SET status='COMPLETED' WHERE id=?").bind(b.fixture_id).run();return json({ok:true});
+ }
+ if(path==="/api/backtest/cricket"&&request.method==="POST"){
+  const body:any=await request.json().catch(()=>({}));
+  const competition=typeof body.competition==="string"&&body.competition.trim()?body.competition.trim():null;
+  const format=typeof body.format==="string"?body.format.toUpperCase():null;
+  if(format&&!["T20","ODI"].includes(format))return json({error:"format must be T20 or ODI."},400);
+  const simulations=Number(body.simulations)||2000,minimumPriorInnings=Number(body.minimum_prior_innings)||20;
+  if(!Number.isInteger(simulations)||simulations<1000||simulations>10000||!Number.isInteger(minimumPriorInnings)||minimumPriorInnings<20||minimumPriorInnings>300)return json({error:"simulations must be 1,000–10,000 and minimum_prior_innings 20–300."},400);
+  const fixtureQuery=await env.DB.prepare("SELECT f.id,f.competition,f.format,f.start_time,f.home_team,f.away_team,rs.home_score,rs.away_score,rs.result_json,rs.verified FROM fixtures f JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='CRICKET' AND rs.verified=1 AND (? IS NULL OR f.competition=?) AND (? IS NULL OR f.format=?) ORDER BY f.start_time ASC LIMIT 5000").bind(competition,competition,format,format).all();
+  const fixtureRows=(fixtureQuery.results||[]) as any[];
+  const inningsQuery=await env.DB.prepare("SELECT ci.fixture_id,ci.batting_team,ci.total_runs,ci.total_wickets,ci.legal_balls,f.competition,f.format,f.start_time FROM cricket_innings ci JOIN fixtures f ON f.id=ci.fixture_id JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='CRICKET' AND rs.verified=1 AND (? IS NULL OR f.competition=?) AND (? IS NULL OR f.format=?) ORDER BY f.start_time ASC LIMIT 20000").bind(competition,competition,format,format).all();
+  const innings=(inningsQuery.results||[]).map((x:any)=>({fixtureId:String(x.fixture_id),battingTeam:String(x.batting_team),runs:Number(x.total_runs),wickets:Number(x.total_wickets),legalBalls:Number(x.legal_balls),competition:String(x.competition),format:String(x.format),startTime:String(x.start_time)}));
+  const fixtures=fixtureRows.map((x:any)=>{let result:any={};try{result=JSON.parse(String(x.result_json||"{}"));}catch{}return {id:String(x.id),competition:String(x.competition),format:String(x.format),startTime:String(x.start_time),homeTeam:String(x.home_team),awayTeam:String(x.away_team),homeScore:x.home_score===null?null:Number(x.home_score),awayScore:x.away_score===null?null:Number(x.away_score),winner:typeof result.winner==="string"?result.winner:null,verified:Number(x.verified)===1};});
+  try{const report=runCricketChronologicalBacktest(fixtures,innings,{simulations,minimumPriorInnings});return json({...report,competition:competition||"all stored competitions",format:format||"T20 and ODI",source_rows:{fixtures:fixtures.length,innings:innings.length},note:"Historical backtest only; it does not create live predictions or paper positions."});}
+  catch(e){return json({error:(e as Error).message},400);}
  }
  if(path==="/api/cricket/advanced-analyse"&&request.method==="POST"){
   const b:any=await request.json().catch(()=>({}));
