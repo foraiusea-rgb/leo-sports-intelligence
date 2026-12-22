@@ -53,9 +53,10 @@ async function importStatsBomb(request:Request,env:Env):Promise<Response> {
   const body:any=await request.json().catch(()=>({}));
   const competitionId=Number(body.competition_id),seasonId=Number(body.season_id);
   const limit=Math.min(25,Math.max(1,Number(body.limit)||10));
+  const offset=Math.max(0,Math.floor(Number(body.offset)||0));
   if(!Number.isInteger(competitionId)||!Number.isInteger(seasonId))return json({error:"competition_id and season_id are required numeric StatsBomb IDs."},400);
   const importId=uid(),started=new Date().toISOString();
-  await recordImport(env,{id:importId,source:"STATSBOMB_OPEN_DATA",type:"MATCHES_AND_XG",status:"RUNNING",started,competition:String(competitionId),season:String(seasonId),details:{limit}});
+  await recordImport(env,{id:importId,source:"STATSBOMB_OPEN_DATA",type:"MATCHES_AND_XG",status:"RUNNING",started,competition:String(competitionId),season:String(seasonId),details:{limit,offset}});
   let seen=0,imported=0,skipped=0;
   try {
     const matchesUrl=`${STATS_BOMB_ROOT}/matches/${competitionId}/${seasonId}.json`;
@@ -63,7 +64,7 @@ async function importStatsBomb(request:Request,env:Env):Promise<Response> {
     if(!matchesResponse.ok)throw new Error(`StatsBomb matches request failed: HTTP ${matchesResponse.status}`);
     const matches:any=await matchesResponse.json();
     if(!Array.isArray(matches))throw new Error("StatsBomb matches response was not an array.");
-    const selected=matches.slice(0,limit);
+    const selected=matches.slice(offset,offset+limit);
     for(const match of selected) {
       seen++;
       const externalId=String(match.match_id);
@@ -78,6 +79,11 @@ async function importStatsBomb(request:Request,env:Env):Promise<Response> {
         .bind(fixtureId,"FOOTBALL",match.competition?.competition_name||`StatsBomb competition ${competitionId}`,match.season?.season_name||String(seasonId),home,away,kickoff,"COMPLETED","FOOTBALL","VERIFIED",externalId,"STATSBOMB_OPEN_DATA").run();
       const existing:any=await env.DB.prepare("SELECT id FROM fixtures WHERE source=? AND external_id=?").bind("STATSBOMB_OPEN_DATA",externalId).first();
       const actualFixtureId=existing?.id||fixtureId;
+      const homeScore=Number(match.home_score),awayScore=Number(match.away_score);
+      if(Number.isFinite(homeScore)&&Number.isFinite(awayScore)){
+        await env.DB.prepare("INSERT INTO results(fixture_id,home_score,away_score,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(fixture_id) DO UPDATE SET home_score=excluded.home_score,away_score=excluded.away_score,result_json=excluded.result_json,verified=1,source=excluded.source,recorded_at=excluded.recorded_at")
+          .bind(actualFixtureId,homeScore,awayScore,JSON.stringify({home_score:homeScore,away_score:awayScore,statsbomb_match_id:externalId}),1,"STATSBOMB_OPEN_DATA",new Date().toISOString()).run();
+      }
       const eventsUrl=`${STATS_BOMB_ROOT}/events/${externalId}.json`;
       const eventsResponse=await fetch(eventsUrl,{headers:{"user-agent":"Leo-Sports-Intelligence/phase-2"}});
       if(!eventsResponse.ok){skipped++;continue;}
@@ -93,8 +99,8 @@ async function importStatsBomb(request:Request,env:Env):Promise<Response> {
       }
       imported++;
     }
-    await finishImport(env,importId,"COMPLETED",seen,imported,skipped,undefined,{requested:limit,available:matches.length,sourceUrl:matchesUrl});
-    return json({ok:true,import_id:importId,source:"StatsBomb Open Data",competition_id:competitionId,season_id:seasonId,seen,imported,skipped,available_matches:matches.length,limit,notes:["Imports match metadata and event-derived team xG/shots for this bounded batch.","Raw event JSON is archived in R2.","Run again with the same IDs to continue only after increasing the batch offset in a later importer update; current importer starts from the first matches."]});
+    await finishImport(env,importId,"COMPLETED",seen,imported,skipped,undefined,{requested:limit,offset,available:matches.length,sourceUrl:matchesUrl});
+    return json({ok:true,import_id:importId,source:"StatsBomb Open Data",competition_id:competitionId,season_id:seasonId,seen,imported,skipped,available_matches:matches.length,limit,notes:["Imports match metadata, available final scores and event-derived team xG/shots for this bounded batch.","Raw event JSON is archived in R2.","Use offset to page through the competition/season match list. Repeated pages are safe because source IDs are unique."]});
   } catch(e) {
     await finishImport(env,importId,"FAILED",seen,imported,skipped,(e as Error).message);
     return json({error:"StatsBomb import failed",detail:(e as Error).message,import_id:importId,seen,imported,skipped},502);
