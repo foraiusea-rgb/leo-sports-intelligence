@@ -1,0 +1,79 @@
+import type { Env } from "./types";
+import { footballProbabilities } from "./math";
+import { listMarketCatalogue } from "./betfair";
+
+const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
+const id=()=>crypto.randomUUID();
+async function audit(env:Env,action:string,type?:string,entity?:string,detail?:string){await env.DB.prepare("INSERT INTO audit_log(id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?)").bind(id(),action,type||null,entity||null,detail||null).run();}
+async function api(request:Request,env:Env):Promise<Response>{
+ const url=new URL(request.url),path=url.pathname;
+ if(path==="/api/health")return json({ok:true,app:"Leo Sports Intelligence",mode:"research-and-paper-only",ordersEnabled:false,timezone:"Europe/Dublin"});
+ if(path==="/api/fixtures"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM fixtures ORDER BY start_time ASC LIMIT 500").all();return json({fixtures:r.results});}
+ if(path==="/api/fixtures"&&request.method==="POST"){
+  const b:any=await request.json();if(!["FOOTBALL","CRICKET"].includes(b.sport)||!b.home_team||!b.away_team||!b.start_time) return json({error:"Missing or invalid fixture fields."},400);
+  const fixtureId=id();await env.DB.prepare("INSERT INTO fixtures(id,sport,competition,season,home_team,away_team,start_time,format,data_quality) VALUES(?,?,?,?,?,?,?,?,?)").bind(fixtureId,b.sport,b.competition||"Unspecified",b.season||null,b.home_team,b.away_team,b.start_time,b.format||null,"MANUAL").run();await audit(env,"FIXTURE_CREATED","fixture",fixtureId);return json({id:fixtureId});
+ }
+ if(path==="/api/odds"&&request.method==="POST"){
+  const b:any=await request.json();if(!b.fixture_id||!b.market||!b.outcome||!Number.isFinite(b.decimal_odds)||b.decimal_odds<=1)return json({error:"Valid fixture, market, outcome and decimal odds (>1) are required."},400);
+  const fixture=await env.DB.prepare("SELECT id FROM fixtures WHERE id=?").bind(b.fixture_id).first();if(!fixture)return json({error:"Fixture not found."},404);
+  await env.DB.prepare("INSERT INTO market_prices(id,fixture_id,market,outcome,decimal_odds,source,captured_at) VALUES(?,?,?,?,?,?,?)").bind(id(),b.fixture_id,b.market,b.outcome,b.decimal_odds,"MANUAL",new Date().toISOString()).run();return json({ok:true});
+ }
+ if(path==="/api/results"&&request.method==="POST"){
+  const b:any=await request.json();if(!b.fixture_id||!Number.isFinite(b.home_score)||!Number.isFinite(b.away_score))return json({error:"Fixture and numeric scores required."},400);
+  await env.DB.prepare("INSERT OR REPLACE INTO results(fixture_id,home_score,away_score,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?,?,?)").bind(b.fixture_id,b.home_score,b.away_score,JSON.stringify(b),b.verified?1:0,b.source||"MANUAL",new Date().toISOString()).run();await env.DB.prepare("UPDATE fixtures SET status='COMPLETED' WHERE id=?").bind(b.fixture_id).run();return json({ok:true});
+ }
+ if(path==="/api/analyse"&&request.method==="POST"){
+  const b:any=await request.json();const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=?").bind(b.fixture_id).first();if(!fixture)return json({error:"Fixture not found."},404);
+  if(fixture.sport!=="FOOTBALL")return json({error:"Cricket forecast withheld: format-specific ball-by-ball data and a validated cricket model are not configured. No unsupported probability was generated."},422);
+  let outputs;try{outputs=footballProbabilities(Number(b.lambdaHome),Number(b.lambdaAway));}catch(e){return json({error:(e as Error).message},400);}
+  const runId=id(),now=new Date().toISOString(),version="football-poisson-baseline-0.1.0";
+  await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"MANUAL_ANALYSIS",now,now,"COMPLETED",version,"User-entered expected-goals baseline; immutable snapshot.").run();
+  const prices=await env.DB.prepare("SELECT market,outcome,decimal_odds FROM market_prices WHERE fixture_id=? ORDER BY captured_at DESC").bind(fixture.id).all();
+  const priceRows:any[]=prices.results||[];
+  const byMarket:Record<string,any[]>={};for(const p of priceRows){byMarket[p.market]??=[];if(!byMarket[p.market].some(x=>x.outcome===p.outcome))byMarket[p.market].push(p);}
+  const saved=[];
+  for(const out of outputs){
+   const group=byMarket[out.market]||[];const match=group.find(p=>p.outcome===out.outcome);let marketP:number|null=null;
+   if(group.length>=2){const raw=group.map(x=>1/Number(x.decimal_odds)),sum=raw.reduce((a,b)=>a+b,0);marketP=raw[group.indexOf(match||group[0])]/sum;if(!match)marketP=null;}
+   const finalP=marketP===null?out.probability:0.5*out.probability+0.5*marketP;
+   const predId=id();await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+   .bind(predId,runId,fixture.id,fixture.sport,out.market,out.outcome,out.probability,marketP,finalP,1/finalP,match?match.decimal_odds:null,match?finalP*match.decimal_odds-1:null,0,marketP===null?"No complete matching market snapshot; model-only estimate.":"Research estimate; not an actionable recommendation.",fixture.data_quality,version,now).run();saved.push(predId);
+  }
+  await audit(env,"PREDICTION_SNAPSHOT_CREATED","run",runId,`Stored ${saved.length} outcomes`);return json({run_id:runId,prediction_ids:saved,model_version:version,warning:"Baseline model only. Market blend uses a fixed 50/50 weight and is not trained."});
+ }
+ if(path==="/api/predictions"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM predictions ORDER BY created_at DESC LIMIT 500").all();return json({predictions:r.results});}
+ if(path==="/api/metrics"&&request.method==="GET"){return json({message:"Evaluation endpoint scaffold. Add verified outcomes, then implement market-specific scoring with aligned outcome labels.",metrics:[]});}
+ if(path==="/api/paper/record"&&request.method==="POST"){
+  const b:any=await request.json();if(!b.prediction_id||!Number.isFinite(b.simulated_stake)||b.simulated_stake<=0||!Number.isFinite(b.simulated_odds)||b.simulated_odds<=1)return json({error:"Prediction, positive simulated stake and decimal odds > 1 required."},400);
+  const p=await env.DB.prepare("SELECT id FROM predictions WHERE id=?").bind(b.prediction_id).first();if(!p)return json({error:"Prediction not found."},404);
+  const pid=id();await env.DB.prepare("INSERT INTO paper_positions(id,prediction_id,simulated_stake,simulated_odds) VALUES(?,?,?,?)").bind(pid,b.prediction_id,b.simulated_stake,b.simulated_odds).run();return json({paper_position_id:pid,real_money:false});
+ }
+ if(path==="/api/betfair/markets"&&request.method==="GET"){
+  try{const markets=await listMarketCatalogue(env,{eventTypeIds:[],marketStartTime:{from:new Date().toISOString()}});return json({markets,source:"Betfair Exchange API",mode:"read-only delayed key expected"});}catch(e){return json({error:(e as Error).message},503);}
+ }
+ return json({error:"Not found"},404);
+}
+async function scheduledRun(env:Env,slot:string){
+ const runId=id(),now=new Date().toISOString();
+ const existing=await env.DB.prepare("SELECT id FROM prediction_runs WHERE scheduled_slot=?").bind(slot).first();
+ if(existing)return;
+ await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,scheduled_slot,started_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"SCHEDULED",slot,now,"STARTED","scheduler-0.1.0","Scheduled run placeholder: ingest configured data and snapshot forecasts in a later integration phase.").run();
+ // The schedule is real, but analysis only occurs when data adapters and model inputs are configured.
+ await env.DB.prepare("UPDATE prediction_runs SET completed_at=?,status='COMPLETED' WHERE id=?").bind(new Date().toISOString(),runId).run();
+ await audit(env,"SCHEDULED_RUN_COMPLETED","run",runId,slot);
+}
+export default {
+ async fetch(request:Request,env:Env):Promise<Response>{
+  const url=new URL(request.url);
+  if(url.pathname.startsWith("/api/")){
+   try{return await api(request,env)}catch(e){return json({error:"Server error",detail:(e as Error).message},500)}
+  }
+  return env.ASSETS.fetch(request);
+ },
+ async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){
+  const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Dublin",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
+  const get=(t:string)=>parts.find(p=>p.type===t)?.value||"";
+  const hour=get("hour"),minute=get("minute");
+  if(minute==="00"&&(hour==="07"||hour==="15")){const slot=`${get("year")}-${get("month")}-${get("day")}-${hour}:00`;ctx.waitUntil(scheduledRun(env,slot));}
+ }
+};

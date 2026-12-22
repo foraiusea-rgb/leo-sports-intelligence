@@ -1,0 +1,8 @@
+export interface Env {
+  DB: D1Database;
+  DATA_BUCKET: R2Bucket;
+  ASSETS: Fetcher;
+  BETFAIR_APP_KEY?: string;
+  BETFAIR_SESSION_TOKEN?: string;
+  APP_ADMIN_PASSWORD?: string;
+}

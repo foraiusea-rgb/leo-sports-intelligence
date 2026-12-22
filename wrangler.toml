@@ -1,0 +1,23 @@
+name = "leo-sports-intelligence"
+main = "worker/index.ts"
+compatibility_date = "2025-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "leo-sports-intelligence"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "DATA_BUCKET"
+bucket_name = "leo-sports-intelligence-data"
+
+# Hourly UTC trigger; worker checks Europe/Dublin local time (07:00 and 15:00)
+[triggers]
+crons = ["0 * * * *"]
