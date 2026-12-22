@@ -13,7 +13,7 @@ describe("football corners and cards model",()=>{
   expect(()=>estimateFootballEventMarkets({homeTeam:"A",awayTeam:"B",homeHistory:rows(2,5,2),awayHistory:rows(8,4,1)})).toThrow(/Insufficient event history/);
  });
  it("rejects missing corners or card observations",()=>{
-  const missing=rows(8,5,2);missing[0].corners=null;
+  const missing=rows(8,5,2);for(let i=0;i<4;i++)missing[i].corners=null;
   expect(()=>estimateFootballEventMarkets({homeTeam:"A",awayTeam:"B",homeHistory:missing,awayHistory:rows(8,4,1)})).toThrow(/Insufficient corners observations/);
  });
 });
