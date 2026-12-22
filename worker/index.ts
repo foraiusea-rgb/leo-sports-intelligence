@@ -29,6 +29,17 @@ async function api(request:Request,env:Env):Promise<Response>{
  const testCricketResponse=await handleTestCricketAnalysis(request,env);if(testCricketResponse)return testCricketResponse;
  const footballEventResponse=await handleFootballEventAnalysis(request,env);if(footballEventResponse)return footballEventResponse;
  if(path==="/api/health")return json({ok:true,app:"Leo Sports Intelligence",mode:"research-and-paper-only",ordersEnabled:false,timezone:"Europe/Dublin"});
+ if(path==="/api/data/coverage"&&request.method==="GET"){
+  const [fixtures,football,cricket]=await Promise.all([
+   env.DB.prepare("SELECT COUNT(*) AS total,SUM(CASE WHEN sport='FOOTBALL' THEN 1 ELSE 0 END) AS football,SUM(CASE WHEN sport='CRICKET' THEN 1 ELSE 0 END) AS cricket FROM fixtures").first() as Promise<any>,
+   env.DB.prepare("SELECT COUNT(*) AS matches,COUNT(DISTINCT competition) AS competitions,COUNT(DISTINCT season) AS seasons FROM fixtures WHERE sport='FOOTBALL'").first() as Promise<any>,
+   (async()=>{try{return await env.DB.prepare("SELECT (SELECT COUNT(*) FROM cricket_innings) AS innings,(SELECT COUNT(*) FROM cricket_deliveries) AS deliveries,(SELECT COUNT(DISTINCT fixture_id) FROM cricket_innings) AS matches FROM (SELECT 1)").first() as any;}catch(e){return {available:false,error:(e as Error).message};}})()
+  ]);
+  const teamStats=await (async()=>{try{return await env.DB.prepare("SELECT COUNT(*) AS rows,COUNT(DISTINCT fixture_id) AS matches,COUNT(DISTINCT team_name) AS teams FROM team_match_stats").first() as any;}catch(e){return {available:false,error:(e as Error).message};}})();
+  const cricketTeams=cricket?.available===false?[]:(await env.DB.prepare("SELECT f.format,ci.batting_team AS team,COUNT(cd.id) AS deliveries,COUNT(DISTINCT ci.fixture_id) AS matches FROM cricket_deliveries cd JOIN cricket_innings ci ON ci.id=cd.innings_id JOIN fixtures f ON f.id=ci.fixture_id GROUP BY f.format,ci.batting_team ORDER BY f.format,ci.batting_team LIMIT 500").all()).results||[];
+  return json({fixtures:{total:Number(fixtures?.total)||0,football:Number(fixtures?.football)||0,cricket:Number(fixtures?.cricket)||0},football:{matches:Number(football?.matches)||0,competitions:Number(football?.competitions)||0,seasons:Number(football?.seasons)||0},cricket:{available:cricket?.available!==false,innings:Number(cricket?.innings)||0,deliveries:Number(cricket?.deliveries)||0,matches:Number(cricket?.matches)||0,team_delivery_counts:cricketTeams},football_event_stats:{available:teamStats?.available!==false,rows:Number(teamStats?.rows)||0,matches:Number(teamStats?.matches)||0,teams:Number(teamStats?.teams)||0,error:teamStats?.error||null},note:"Counts describe data currently stored in D1; they do not imply complete source coverage."});
+ }
+
  if(path==="/api/fixtures"&&request.method==="GET"){const r=await env.DB.prepare("SELECT * FROM fixtures ORDER BY start_time ASC LIMIT 500").all();return json({fixtures:r.results});}
  if(path==="/api/fixtures"&&request.method==="POST"){
   const b:any=await request.json();if(!["FOOTBALL","CRICKET"].includes(b.sport)||!b.home_team||!b.away_team||!b.start_time) return json({error:"Missing or invalid fixture fields."},400);
