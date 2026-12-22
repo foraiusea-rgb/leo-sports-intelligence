@@ -7,6 +7,7 @@ import { simulateCricketMatch } from "./cricket-model";
 import { evaluateRows } from "./evaluation";
 import { runChronologicalBacktest } from "./backtest";
 import { benchmarkMarkets } from "./market-benchmark";
+import { runScheduledAnalysis } from "./scheduled-analysis";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
@@ -115,15 +116,6 @@ async function api(request:Request,env:Env):Promise<Response>{
  }
  return json({error:"Not found"},404);
 }
-async function scheduledRun(env:Env,slot:string){
- const runId=id(),now=new Date().toISOString();
- const existing=await env.DB.prepare("SELECT id FROM prediction_runs WHERE scheduled_slot=?").bind(slot).first();
- if(existing)return;
- await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,scheduled_slot,started_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"SCHEDULED",slot,now,"STARTED","scheduler-0.1.0","Scheduled run placeholder: ingest configured data and snapshot forecasts in a later integration phase.").run();
- // The schedule is real, but analysis only occurs when data adapters and model inputs are configured.
- await env.DB.prepare("UPDATE prediction_runs SET completed_at=?,status='COMPLETED' WHERE id=?").bind(new Date().toISOString(),runId).run();
- await audit(env,"SCHEDULED_RUN_COMPLETED","run",runId,slot);
-}
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url);
@@ -136,6 +128,6 @@ export default {
   const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Dublin",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
   const get=(t:string)=>parts.find(p=>p.type===t)?.value||"";
   const hour=get("hour"),minute=get("minute");
-  if(minute==="00"&&(hour==="07"||hour==="15")){const slot=`${get("year")}-${get("month")}-${get("day")}-${hour}:00`;ctx.waitUntil(scheduledRun(env,slot));}
+  if(minute==="00"&&(hour==="07"||hour==="15")){const slot=`${get("year")}-${get("month")}-${get("day")}-${hour}:00`;ctx.waitUntil(runScheduledAnalysis(env,slot));}
  }
 };
