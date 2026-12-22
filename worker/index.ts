@@ -3,6 +3,7 @@ import { footballProbabilities } from "./math";
 import { listMarketCatalogue } from "./betfair";
 import { handleIngestion } from "./ingestion";
 import { handleCricketIngestion } from "./cricket-ingestion";
+import { simulateCricketMatch } from "./cricket-model";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
@@ -25,6 +26,32 @@ async function api(request:Request,env:Env):Promise<Response>{
  if(path==="/api/results"&&request.method==="POST"){
   const b:any=await request.json();if(!b.fixture_id||!Number.isFinite(b.home_score)||!Number.isFinite(b.away_score))return json({error:"Fixture and numeric scores required."},400);
   await env.DB.prepare("INSERT OR REPLACE INTO results(fixture_id,home_score,away_score,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?,?,?)").bind(b.fixture_id,b.home_score,b.away_score,JSON.stringify(b),b.verified?1:0,b.source||"MANUAL",new Date().toISOString()).run();await env.DB.prepare("UPDATE fixtures SET status='COMPLETED' WHERE id=?").bind(b.fixture_id).run();return json({ok:true});
+ }
+ if(path==="/api/cricket/analyse"&&request.method==="POST"){
+  const b:any=await request.json();
+  if(!b.fixture_id)return json({error:"fixture_id is required."},400);
+  const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='CRICKET'").bind(b.fixture_id).first();
+  if(!fixture)return json({error:"Cricket fixture not found."},404);
+  const format=String(fixture.format||"").toUpperCase();
+  if(!["T20","ODI"].includes(format))return json({error:"This baseline currently supports T20 and ODI only. Tests and other formats remain withheld pending format-specific validation."},422);
+  const [homeRows,awayRows]=await Promise.all([
+   env.DB.prepare("SELECT ci.total_runs FROM cricket_innings ci JOIN fixtures f ON f.id=ci.fixture_id WHERE f.sport='CRICKET' AND f.competition=? AND f.format=? AND f.status='COMPLETED' AND ci.batting_team=? AND f.id<>? ORDER BY f.start_time DESC LIMIT 300").bind(fixture.competition,format,fixture.home_team,fixture.id).all(),
+   env.DB.prepare("SELECT ci.total_runs FROM cricket_innings ci JOIN fixtures f ON f.id=ci.fixture_id WHERE f.sport='CRICKET' AND f.competition=? AND f.format=? AND f.status='COMPLETED' AND ci.batting_team=? AND f.id<>? ORDER BY f.start_time DESC LIMIT 300").bind(fixture.competition,format,fixture.away_team,fixture.id).all()
+  ]);
+  let output;
+  try{output=simulateCricketMatch({homeScores:(homeRows.results||[]).map((x:any)=>Number(x.total_runs)),awayScores:(awayRows.results||[]).map((x:any)=>Number(x.total_runs)),simulations:Number(b.simulations)||20000,seed:Number(b.seed)||20261222});}
+  catch(e){return json({error:(e as Error).message,home_innings:(homeRows.results||[]).length,away_innings:(awayRows.results||[]).length},422);}
+  const runId=id(),now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"CRICKET_EMPIRICAL_SIMULATION",now,now,"COMPLETED",output.modelVersion,output.method).run();
+  const saved=[];
+  for(const item of output.probabilities){
+   const predId=id();
+   await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+   .bind(predId,runId,fixture.id,"CRICKET",output.market,item.outcome,item.probability,null,item.probability,item.probability>0?1/item.probability:null,null,null,0,"Experimental historical bootstrap; not calibrated or approved.", "PARTIAL",output.modelVersion,now).run();
+   saved.push(predId);
+  }
+  await audit(env,"CRICKET_SIMULATION_SNAPSHOT_CREATED","run",runId,JSON.stringify({fixture_id:fixture.id,format,home_sample:output.homeSampleSize,away_sample:output.awaySampleSize,simulations:output.simulations}));
+  return json({run_id:runId,prediction_ids:saved,...output,warning:"Experimental research baseline only; not calibrated, not an actionable recommendation, and not a production-quality cricket forecast."});
  }
  if(path==="/api/analyse"&&request.method==="POST"){
   const b:any=await request.json();const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=?").bind(b.fixture_id).first();if(!fixture)return json({error:"Fixture not found."},404);
