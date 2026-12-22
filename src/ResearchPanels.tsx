@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 type Fixture={id:string;sport:string;competition:string;home_team:string;away_team:string;start_time:string};
-const api=async(path:string,options?:RequestInit)=>{const r=await fetch("/api"+path,{headers:{"content-type":"application/json",...(options?.headers||{})},...options});const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");return d;};
+const api=async(path:string,options?:RequestInit)=>{const r=await fetch("/api"+path,{headers:{"content-type":"application/json",...(options?.headers||{})},...options});const d:any=await r.json();if(!r.ok)throw new Error(d.error||"Request failed");return d;};
 function Field({label,children}:{label:string;children:any}){return <label className="field"><span>{label}</span>{children}</label>}
 function JsonPanel({value}:{value:any}){return <pre className="json-panel">{JSON.stringify(value,null,2)}</pre>}
 export function FootballWorkbench({fixtures,onRefresh}:{fixtures:Fixture[];onRefresh:()=>Promise<void>}){
