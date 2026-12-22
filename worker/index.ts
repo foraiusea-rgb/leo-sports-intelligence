@@ -6,6 +6,7 @@ import { handleCricketIngestion } from "./cricket-ingestion";
 import { simulateCricketMatch } from "./cricket-model";
 import { evaluateRows } from "./evaluation";
 import { runChronologicalBacktest } from "./backtest";
+import { benchmarkMarkets } from "./market-benchmark";
 
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const id=()=>crypto.randomUUID();
@@ -87,6 +88,16 @@ async function api(request:Request,env:Env):Promise<Response>{
   const matches=(q.results||[]).map((x:any)=>({fixture_id:String(x.fixture_id),competition:String(x.competition),start_time:String(x.start_time),home_team:String(x.home_team),away_team:String(x.away_team),home_score:Number(x.home_score),away_score:Number(x.away_score)}));
   const result=runChronologicalBacktest(matches,{from,to,minTeamMatches:minTeam,minLeagueMatches:minLeague});
   return json({...result,source_rows:matches.length,competition:b.competition.trim(),warning:"Experimental historical baseline only. It uses past goals, not point-in-time xG, lineups, injuries or odds; metrics do not establish predictive edge."});
+ }
+ if(path==="/api/benchmark/markets"&&request.method==="GET"){
+  const [priceQuery,forecastQuery]=await Promise.all([
+   env.DB.prepare("SELECT mp.fixture_id,mp.market,mp.outcome,mp.decimal_odds,mp.source,mp.captured_at,f.start_time,rs.home_score,rs.away_score FROM market_prices mp JOIN fixtures f ON f.id=mp.fixture_id JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='FOOTBALL' AND rs.verified=1 AND rs.home_score IS NOT NULL AND rs.away_score IS NOT NULL AND mp.captured_at < f.start_time ORDER BY mp.captured_at DESC LIMIT 50000").all(),
+   env.DB.prepare("SELECT p.fixture_id,p.market,p.outcome,p.final_probability AS probability,p.model_version,p.run_id,p.created_at,f.start_time,rs.home_score,rs.away_score FROM predictions p JOIN fixtures f ON f.id=p.fixture_id JOIN results rs ON rs.fixture_id=f.id WHERE f.sport='FOOTBALL' AND rs.verified=1 AND rs.home_score IS NOT NULL AND rs.away_score IS NOT NULL AND p.created_at < f.start_time ORDER BY p.created_at DESC LIMIT 50000").all()
+  ]);
+  const prices=(priceQuery.results||[]).map((x:any)=>({fixture_id:String(x.fixture_id),market:String(x.market),outcome:String(x.outcome),decimal_odds:Number(x.decimal_odds),source:String(x.source),captured_at:String(x.captured_at),start_time:String(x.start_time),home_score:x.home_score===null?null:Number(x.home_score),away_score:x.away_score===null?null:Number(x.away_score)}));
+  const forecasts=(forecastQuery.results||[]).map((x:any)=>({fixture_id:String(x.fixture_id),market:String(x.market),outcome:String(x.outcome),probability:x.probability===null?null:Number(x.probability),model_version:String(x.model_version),run_id:String(x.run_id),created_at:String(x.created_at),start_time:String(x.start_time),home_score:x.home_score===null?null:Number(x.home_score),away_score:x.away_score===null?null:Number(x.away_score)}));
+  const result=benchmarkMarkets(prices,forecasts);
+  return json({...result,source_rows:{market_prices:prices.length,forecast_rows:forecasts.length},note:"Only stored, verified, strictly pre-kickoff records are used. Missing historical market prices are not reconstructed."});
  }
  if(path==="/api/metrics"&&request.method==="GET"){
   const r=await env.DB.prepare("SELECT p.fixture_id,p.run_id,p.sport,p.market,p.outcome,p.final_probability,p.model_version,f.start_time,rs.home_score,rs.away_score FROM predictions p JOIN fixtures f ON f.id=p.fixture_id JOIN results rs ON rs.fixture_id=p.fixture_id WHERE rs.verified=1 AND p.created_at < f.start_time ORDER BY f.start_time DESC LIMIT 50000").all();
