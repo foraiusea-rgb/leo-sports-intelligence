@@ -34,6 +34,6 @@ describe("chronological cricket backtest",()=>{
   expect(report.skipped.unsupportedFormat).toBe(1);
  });
  it("rejects unsafe simulation limits",()=>{
-  expect(()=>runCricketChronologicalBacktest(fixtures,innings,{simulations:100})).toThrow(/1,000 and 10,000/);
+  expect(()=>runCricketChronologicalBacktest(fixtures,innings,{simulations:100})).toThrow(/1,000 to 10,000/);
  });
 });
