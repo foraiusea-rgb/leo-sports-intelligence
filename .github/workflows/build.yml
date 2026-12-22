@@ -29,6 +29,7 @@ jobs:
         run: npm run build
       - name: Validate historical import runners
         run: |
-          python -m py_compile scripts/import_cricsheet.py scripts/import_statsbomb.py
+          python -m py_compile scripts/http_retry.py scripts/import_cricsheet.py scripts/import_statsbomb.py
           python scripts/import_cricsheet.py --help
           python scripts/import_statsbomb.py --help
+          python -m unittest tests.test_http_retry
