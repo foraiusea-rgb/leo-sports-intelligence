@@ -4,7 +4,7 @@ type Fixture = { id:string; sport:string; competition:string; home_team:string; 
 type Prediction = { id:string; fixture_id:string; sport:string; market:string; outcome:string; final_probability:number|null; fair_odds:number|null; estimated_edge:number|null; accepted:number; data_quality:string; created_at:string };
 const api = async (path:string, options?:RequestInit): Promise<any> => {
   const r = await fetch(`/api${path}`, {headers:{"content-type":"application/json", ...(options?.headers||{})}, ...options});
-  const data = await r.json(); if (!r.ok) throw new Error(data.error || "Request failed"); return data;
+  const data: any = await r.json(); if (!r.ok) throw new Error(data.error || "Request failed"); return data;
 };
 export default function App() {
   const [tab,setTab] = useState("overview"), [fixtures,setFixtures] = useState<Fixture[]>([]), [preds,setPreds] = useState<Prediction[]>([]);
