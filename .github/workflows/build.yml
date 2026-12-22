@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, phase-2-data-ingestion]
+    branches: [main, phase-2-data-ingestion, phase-4-historical-import-pipeline]
 
 permissions:
   contents: read
@@ -20,7 +20,16 @@ jobs:
         with:
           node-version: 20
           cache: npm
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - name: Install dependencies
         run: npm install
       - name: Build and typecheck
         run: npm run build
+      - name: Validate historical import runners
+        run: |
+          python -m py_compile scripts/import_cricsheet.py scripts/import_statsbomb.py
+          python scripts/import_cricsheet.py --help
+          python scripts/import_statsbomb.py --help
