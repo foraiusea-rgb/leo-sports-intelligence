@@ -39,3 +39,20 @@ export function deriveAdvancedMarkets(matrix:number[][]){
  scores.sort((a,b)=>b.probability-a.probability);
  return {markets:[{market:"1X2",outcomes:[{outcome:"HOME",probability:home},{outcome:"DRAW",probability:draw},{outcome:"AWAY",probability:away}]},{market:"OVER_UNDER_1_5",outcomes:[{outcome:"OVER",probability:totals[0]},{outcome:"UNDER",probability:1-totals[0]}]},{market:"OVER_UNDER_2_5",outcomes:[{outcome:"OVER",probability:totals[1]},{outcome:"UNDER",probability:1-totals[1]}]},{market:"OVER_UNDER_3_5",outcomes:[{outcome:"OVER",probability:totals[2]},{outcome:"UNDER",probability:1-totals[2]}]},{market:"BTTS",outcomes:[{outcome:"YES",probability:btts},{outcome:"NO",probability:1-btts}]}],topCorrectScores:scores.slice(0,5)};
 }
+
+export function deriveHandicapMarkets(matrix:number[][]){
+ if(!matrix.length||matrix.some(row=>row.length!==matrix.length)||matrix.some(row=>row.some(p=>!Number.isFinite(p)||p<0)))throw new Error("A square non-negative score-probability matrix is required.");
+ const total=matrix.flat().reduce((s,p)=>s+p,0);
+ if(!(total>0))throw new Error("Score-probability matrix must have positive mass.");
+ const asian=[-1.5,-0.5,0.5,1.5].map(line=>{
+  let home=0,away=0,push=0;
+  matrix.forEach((row,h)=>row.forEach((p,a)=>{const d=h+line-a;if(d>1e-12)home+=p;else if(d< -1e-12)away+=p;else push+=p;}));
+  return {market:"ASIAN_HANDICAP",line,outcomes:[{outcome:"HOME",probability:home/total},{outcome:"PUSH",probability:push/total},{outcome:"AWAY",probability:away/total}]};
+ });
+ const european=[-1,0,1].map(line=>{
+  let home=0,draw=0,away=0;
+  matrix.forEach((row,h)=>row.forEach((p,a)=>{const d=h+line-a;if(d>0)home+=p;else if(d===0)draw+=p;else away+=p;}));
+  return {market:"EUROPEAN_HANDICAP",line,outcomes:[{outcome:"HOME",probability:home/total},{outcome:"DRAW",probability:draw/total},{outcome:"AWAY",probability:away/total}]};
+ });
+ return [...asian,...european];
+}
