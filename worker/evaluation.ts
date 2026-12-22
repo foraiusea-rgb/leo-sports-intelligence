@@ -1,0 +1,16 @@
+export interface EvaluationRow { fixture_id:string; run_id:string; sport:string; market:string; outcome:string; final_probability:number|null; model_version:string; start_time:string; home_score:number|null; away_score:number|null; }
+export interface EvaluationSummary { sport:string; market:string; modelVersion:string; fixturesScored:number; brierScore:number; logLoss:number; probabilitySource:"final_probability"; excluded:{incomplete:number;invalid:number;unsupported:number}; }
+const EXPECTED:Record<string,string[]>={"1X2":["HOME","DRAW","AWAY"],"OVER_2_5":["OVER","UNDER"],"BTTS":["YES","NO"]};
+function actualOutcome(market:string,home:number,away:number):string|null { if(market==="1X2")return home>away?"HOME":home<away?"AWAY":"DRAW"; if(market==="OVER_2_5")return home+away>2.5?"OVER":"UNDER"; if(market==="BTTS")return home>0&&away>0?"YES":"NO"; return null; }
+export function evaluateRows(rows:EvaluationRow[]):EvaluationSummary[] {
+ const groups=new Map<string,EvaluationRow[]>();
+ for(const row of rows){const key=[row.sport,row.market,row.model_version,row.fixture_id,row.run_id].join("|");const group=groups.get(key)||[];group.push(row);groups.set(key,group);}
+ type Acc={sport:string;market:string;modelVersion:string;fixturesScored:number;brier:number;logLoss:number;incomplete:number;invalid:number;unsupported:number};
+ const totals=new Map<string,Acc>();
+ for(const group of groups.values()){const first=group[0];const aggregateKey=[first.sport,first.market,first.model_version].join("|");let acc=totals.get(aggregateKey);if(!acc){acc={sport:first.sport,market:first.market,modelVersion:first.model_version,fixturesScored:0,brier:0,logLoss:0,incomplete:0,invalid:0,unsupported:0};totals.set(aggregateKey,acc);}
+ const expected=EXPECTED[first.market];if(first.sport!=="FOOTBALL"||!expected){acc.unsupported++;continue;}const home=first.home_score,away=first.away_score;if(home===null||away===null||!Number.isFinite(home)||!Number.isFinite(away)){acc.invalid++;continue;}
+ const byOutcome=new Map<string,number>();let invalid=false;for(const row of group){const p=row.final_probability;if(!expected.includes(row.outcome)||p===null||!Number.isFinite(p)||p<0||p>1||byOutcome.has(row.outcome)){invalid=true;break;}byOutcome.set(row.outcome,p);}if(invalid){acc.invalid++;continue;}if(byOutcome.size!==expected.length||expected.some(x=>!byOutcome.has(x))){acc.incomplete++;continue;}
+ const probs=expected.map(x=>byOutcome.get(x)!);const sum=probs.reduce((a,b)=>a+b,0);if(Math.abs(sum-1)>0.01){acc.invalid++;continue;}const actual=actualOutcome(first.market,home,away);if(!actual){acc.unsupported++;continue;}const score=expected.reduce((s,outcome,i)=>s+(probs[i]-(outcome===actual?1:0))**2,0);const loss=-Math.log(Math.max(1e-15,byOutcome.get(actual)!));acc.fixturesScored++;acc.brier+=score;acc.logLoss+=loss;
+ }
+ return [...totals.values()].map(x=>({sport:x.sport,market:x.market,modelVersion:x.modelVersion,fixturesScored:x.fixturesScored,brierScore:x.fixturesScored?x.brier/x.fixturesScored:0,logLoss:x.fixturesScored?x.logLoss/x.fixturesScored:0,probabilitySource:"final_probability" as const,excluded:{incomplete:x.incomplete,invalid:x.invalid,unsupported:x.unsupported}})).sort((a,b)=>a.sport.localeCompare(b.sport)||a.market.localeCompare(b.market)||a.modelVersion.localeCompare(b.modelVersion));
+}
