@@ -1,6 +1,6 @@
 import type { Env } from "./types";
 import { footballProbabilities } from "./math";
-import { estimateExpectedGoals, dixonColesScoreMatrix, deriveAdvancedMarkets } from "./football-advanced";
+import { estimateExpectedGoals, dixonColesScoreMatrix, deriveAdvancedMarkets, deriveHandicapMarkets } from "./football-advanced";
 import { listMarketCatalogue, listMarketBook } from "./betfair";
 import { captureBetfairFixture } from "./betfair-history";
 import { explainWithOpenRouter } from "./openrouter";
@@ -146,12 +146,12 @@ async function api(request:Request,env:Env):Promise<Response>{
   const avg=(xs:number[])=>xs.length?xs.reduce((s,x)=>s+x,0)/xs.length:0;
   try{
    const rates=estimateExpectedGoals({home,away,leagueHomeGoals:avg(leagueHomeGoals),leagueAwayGoals:avg(leagueAwayGoals),leagueHomeXg:avg(leagueHomeXg),leagueAwayXg:avg(leagueAwayXg)});
-   const matrix=dixonColesScoreMatrix(rates.lambdaHome,rates.lambdaAway),derived=deriveAdvancedMarkets(matrix);
+   const matrix=dixonColesScoreMatrix(rates.lambdaHome,rates.lambdaAway),derived=deriveAdvancedMarkets(matrix),handicaps=deriveHandicapMarkets(matrix);
    const runId=id(),now=new Date().toISOString(),version="football-xg-dixon-coles-0.1.0";
    await env.DB.prepare("INSERT INTO prediction_runs(id,run_type,started_at,completed_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)").bind(runId,"ADVANCED_FOOTBALL_ANALYSIS",now,now,"COMPLETED",version,JSON.stringify({fixture_id:fixture.id,method:rates.method,history_cutoff:fixture.start_time})).run();
    const saved=[];
-   for(const market of derived.markets)for(const outcome of market.outcomes){const pid=id();await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(pid,runId,fixture.id,"FOOTBALL",market.market,outcome.outcome,outcome.probability,null,outcome.probability,1/outcome.probability,null,null,0,"Experimental advanced model; pending chronological calibration and market validation.",fixture.data_quality,version,now).run();saved.push(pid);}
-   return json({run_id:runId,prediction_ids:saved,model_version:version,expected_goals:{home:rates.lambdaHome,away:rates.lambdaAway},history:{home_matches:rates.homeMatches,away_matches:rates.awayMatches},markets:derived.markets,top_correct_scores:derived.topCorrectScores,method:rates.method,withheld_markets:["CORNERS","CARDS","ASIAN_HANDICAP","EUROPEAN_HANDICAP","PLAYER_PROPS"],warning:"Experimental research snapshot only. No point-in-time injuries, lineups or player availability are included; not calibrated or approved."});
+   for(const market of [...derived.markets,...handicaps])for(const outcome of market.outcomes){const pid=id();await env.DB.prepare("INSERT INTO predictions(id,run_id,fixture_id,sport,market,outcome,model_probability,market_probability,final_probability,fair_odds,available_odds,estimated_edge,accepted,rejection_reason,data_quality,model_version,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(pid,runId,fixture.id,"FOOTBALL",market.market,outcome.outcome,outcome.probability,null,outcome.probability,1/outcome.probability,null,null,0,"Experimental advanced model; pending chronological calibration and market validation.",fixture.data_quality,version,now).run();saved.push(pid);}
+   return json({run_id:runId,prediction_ids:saved,model_version:version,expected_goals:{home:rates.lambdaHome,away:rates.lambdaAway},history:{home_matches:rates.homeMatches,away_matches:rates.awayMatches},markets:[...derived.markets,...handicaps],top_correct_scores:derived.topCorrectScores,method:rates.method,handicap_lines:{asian:[-1.5,-0.5,0.5,1.5],european:[-1,0,1]},withheld_markets:["PLAYER_PROPS"],warning:"Experimental research snapshot only. No point-in-time injuries, lineups or player availability are included; not calibrated or approved."});
   }catch(e){return json({error:(e as Error).message,history_rows:rows.length},422)}
  }
  if(path==="/api/analyse"&&request.method==="POST"){
