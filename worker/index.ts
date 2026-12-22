@@ -297,7 +297,9 @@ export default {
    if(url.pathname!=="/api/health"&&!(await verifyAccessAssertion(request,env)))return json({error:"Unauthorized. Sign in through Cloudflare Access."},401);
    try{return await api(request,env)}catch{return json({error:"Server error. Check Worker logs using the request timestamp."},500)}
   }
-  const asset=await env.ASSETS.fetch(request);\n  const headers=new Headers(asset.headers);headers.set("x-content-type-options","nosniff");headers.set("x-frame-options","DENY");headers.set("referrer-policy","no-referrer");headers.set("permissions-policy","camera=(), microphone=(), geolocation=()");\n  return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
+  const asset=await env.ASSETS.fetch(request);
+  const headers=new Headers(asset.headers);headers.set("x-content-type-options","nosniff");headers.set("x-frame-options","DENY");headers.set("referrer-policy","no-referrer");headers.set("permissions-policy","camera=(), microphone=(), geolocation=()");
+  return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
  },
  async scheduled(_event:ScheduledController,env:Env,ctx:ExecutionContext){
   const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Dublin",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
