@@ -184,7 +184,8 @@ async function api(request:Request,env:Env):Promise<Response>{
   const q=await env.DB.prepare("SELECT market,outcome,decimal_odds,source,captured_at,market_id,selection_id,market_status,total_matched FROM market_prices WHERE fixture_id=? AND source='BETFAIR' ORDER BY captured_at DESC LIMIT ?").bind(fixtureId,limit).all();
   return json({fixture_id:fixtureId,snapshots:q.results||[],chronological_order:"newest-first"});
  }
-\n if(path==="/api/betfair/snapshot"&&request.method==="POST"){
+
+ if(path==="/api/betfair/snapshot"&&request.method==="POST"){
   const b:any=await request.json().catch(()=>({}));if(typeof b.fixture_id!=="string")return json({error:"fixture_id is required."},400);
   const fixture:any=await env.DB.prepare("SELECT * FROM fixtures WHERE id=? AND sport='FOOTBALL'").bind(b.fixture_id).first();
   if(!fixture)return json({error:"Football fixture not found."},404);
