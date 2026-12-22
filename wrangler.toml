@@ -11,7 +11,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "leo-sports-intelligence"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "6769ecbf-f303-4868-8f92-af3130da734a"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
