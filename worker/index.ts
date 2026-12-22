@@ -244,6 +244,23 @@ async function api(request:Request,env:Env):Promise<Response>{
    .bind(b.model_version.trim(),b.sport.toUpperCase(),b.market_family.toUpperCase(),JSON.stringify(b.validation),now).run();
   return json({ok:true,status:"CANDIDATE",note:"Candidate registered only. No automatic promotion or production model switch occurs."});
  }
+ if(path==="/api/admin/models/approve"&&request.method==="POST"){
+  if(!env.INGESTION_TOKEN||request.headers.get("authorization")!=="Bearer "+env.INGESTION_TOKEN)return json({error:"Unauthorized."},401);
+  const b:any=await request.json().catch(()=>({}));
+  if(typeof b.model_version!=="string"||!b.model_version.trim()||typeof b.baseline_version!=="string"||!b.baseline_version.trim()||typeof b.sport!=="string"||typeof b.market!=="string")return json({error:"model_version, baseline_version, sport and market are required."},400);
+  const sport=b.sport.toUpperCase(),market=b.market.toUpperCase(),version=b.model_version.trim(),baseline=b.baseline_version.trim();
+  if(!["FOOTBALL","CRICKET"].includes(sport)||!["1X2","OVER_2_5","BTTS","CRICKET_MATCH_WIN"].includes(market)||(sport==="CRICKET")!==(market==="CRICKET_MATCH_WIN"))return json({error:"Unsupported sport/market combination."},400);
+  if(version===baseline)return json({error:"Candidate and baseline versions must differ."},400);
+  const candidate=await env.DB.prepare("SELECT model_version,sport,market_family,status FROM model_registry WHERE model_version=?").bind(version).first() as any;
+  if(!candidate||candidate.sport!==sport||candidate.market_family!==market||candidate.status!=="CANDIDATE")return json({error:"The requested model must exist as a CANDIDATE for this exact sport and market."},409);
+  const evidence=await env.DB.prepare("SELECT id,sample_size,candidate_wins,candidate_brier,baseline_brier,candidate_log_loss,baseline_log_loss,created_at FROM model_validation_runs WHERE candidate_version=? AND baseline_version=? AND sport=? AND market=? ORDER BY created_at DESC LIMIT 1").bind(version,baseline,sport,market).first() as any;
+  if(!evidence||Number(evidence.candidate_wins)!==1||Number(evidence.sample_size)<100)return json({error:"Approval requires a recorded paired validation win on both Brier and log loss with at least 100 fixtures against the specified baseline."},409);
+  const approved=await env.DB.prepare("SELECT model_version FROM model_registry WHERE sport=? AND market_family=? AND status='APPROVED'").bind(sport,market).all();
+  const now=new Date().toISOString();
+  const statements=[...(approved.results||[]).map((x:any)=>env.DB.prepare("UPDATE model_registry SET status='RETIRED' WHERE model_version=? AND status='APPROVED'").bind(x.model_version)),env.DB.prepare("UPDATE model_registry SET status='APPROVED',promoted_at=? WHERE model_version=? AND status='CANDIDATE'").bind(now,version),env.DB.prepare("INSERT INTO audit_log(id,action,entity_type,entity_id,detail) VALUES(?,?,?,?,?)").bind(id(),"MODEL_APPROVED","model",version,JSON.stringify({sport,market,baseline,validation_id:evidence.id,sample_size:evidence.sample_size}))];
+  await env.DB.batch(statements);
+  return json({ok:true,model_version:version,status:"APPROVED",retired:(approved.results||[]).map((x:any)=>x.model_version),validation:{id:evidence.id,sample_size:evidence.sample_size,candidate_brier:evidence.candidate_brier,baseline_brier:evidence.baseline_brier,candidate_log_loss:evidence.candidate_log_loss,baseline_log_loss:evidence.baseline_log_loss},note:"This updates the auditable model registry only. It does not change forecast-engine routing or deploy code."});
+ }
  if(path==="/api/models/validation-history"&&request.method==="GET"){
   const sport=url.searchParams.get("sport"),market=url.searchParams.get("market"),limit=Math.min(100,Math.max(1,Number(url.searchParams.get("limit"))||20));
   if(sport&&!["FOOTBALL","CRICKET"].includes(sport))return json({error:"sport must be FOOTBALL or CRICKET."},400);
