@@ -35,3 +35,7 @@ Do not rate-limit scheduled Worker events as if they were inbound requests. Clou
 - Keep the health probe minimal; do not expose credentials, database rows or stack traces.
 - The Access JWT audience is application-specific; a valid JWT for another Access application must fail.
 - Cloudflare dashboard configuration, production credentials, rate-limit rules, backups and successful deployment cannot be verified from GitHub CI. The account owner must complete and test those operational steps.
+
+
+## Release validation
+The GitHub Actions workflow runs the TypeScript build, model tests and historical import-runner checks. A successful CI run does not configure Cloudflare Access, secrets, rate limits, backups or production deployment; these are account-level operator steps.
