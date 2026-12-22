@@ -56,8 +56,12 @@ export async function handleCricketIngestion(request:Request,env:Env):Promise<Re
  const info=parsed.info,teams=parsed.teams;
  const format=String(info?.match_type||"UNKNOWN").toUpperCase();
  const competition=String(info?.event?.name||info?.competition?.name||"Cricsheet");
+ const suppliedName=request.headers.get("x-cricsheet-filename")||"";
+ const filename=suppliedName.split(/[\\/]/).pop()||"";
+ const stableName=/^[A-Za-z0-9._-]{1,105}$/i.test(filename)&&filename.toLowerCase().endsWith(".json")?filename:null;
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
- const externalId=Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,"0")).join("");
+ const contentHash=Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,"0")).join("");
+ const externalId=stableName?"FILE:"+stableName:"SHA256:"+contentHash;
  const home=teams[0],away=teams[1];
  const fixtureId=uid();
  await env.DB.prepare(`INSERT INTO fixtures(id,sport,competition,season,home_team,away_team,start_time,status,format,data_quality,external_id,source)
@@ -86,5 +90,5 @@ export async function handleCricketIngestion(request:Request,env:Env):Promise<Re
  const scores=parsed.innings.map((x:any)=>({team:x.team,runs:x.runs,wickets:x.wickets,legal_balls:x.legalBalls}));
  await env.DB.prepare("INSERT INTO results(fixture_id,result_json,verified,source,recorded_at) VALUES(?,?,?,?,?) ON CONFLICT(fixture_id) DO UPDATE SET result_json=excluded.result_json,verified=1,source=excluded.source,recorded_at=excluded.recorded_at")
  .bind(actualFixtureId,JSON.stringify({winner:winner||null,method:info?.outcome?.by||null,scores,archive_key:archiveKey}),1,"CRICSHEET",new Date().toISOString()).run();
- return json({ok:true,fixture_id:actualFixtureId,source:"Cricsheet",format,teams,innings:parsed.innings.length,deliveries:parsed.totalDeliveries,verified_result:!!winner,archive_key:archiveKey,note:"Ball-by-ball data is normalized; this is data ingestion only and does not produce match probabilities."});
+ return json({ok:true,fixture_id:actualFixtureId,external_id:externalId,identity:stableName?"source_filename":"content_hash",source:"Cricsheet",format,teams,innings:parsed.innings.length,deliveries:parsed.totalDeliveries,verified_result:!!winner,archive_key:archiveKey,note:"Ball-by-ball data is normalized; this is data ingestion only and does not produce match probabilities."});
 }

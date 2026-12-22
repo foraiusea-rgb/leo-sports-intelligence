@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Stream a Cricsheet ZIP locally and submit individual JSON matches to Leo.
-
-Requires Python 3.10+ and no third-party packages. Never put the ingestion token
-in this file or on the command line; provide LEO_INGESTION_TOKEN in the env.
-"""
+"""Stream a Cricsheet ZIP locally and submit individual JSON matches to Leo."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +13,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from http_retry import request_with_retry
+
 ARCHIVES = {
     "all": "https://cricsheet.org/downloads/all_json.zip",
     "tests": "https://cricsheet.org/downloads/tests_json.zip",
@@ -27,42 +25,52 @@ MAX_MATCH_BYTES = 5_000_000
 
 
 def download(url: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "Leo-Sports-Intelligence/phase-4"})
-    with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as out:
-        while chunk := response.read(1024 * 1024):
-            out.write(chunk)
+    def operation() -> None:
+        request = urllib.request.Request(url, headers={"User-Agent": "Leo-Sports-Intelligence/phase-5"})
+        with urllib.request.urlopen(request, timeout=90) as response, destination.open("wb") as out:
+            while chunk := response.read(1024 * 1024):
+                out.write(chunk)
+    request_with_retry(operation)
 
 
-def post_match(base_url: str, token: str, payload: bytes) -> dict:
-    request = urllib.request.Request(
-        base_url.rstrip("/") + "/api/admin/ingest/cricsheet-match",
-        data=payload,
-        headers={
-            "Authorization": "Bearer " + token,
-            "Content-Type": "application/json",
-            "User-Agent": "Leo-Sports-Intelligence/phase-4",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=90) as response:
-        return json.loads(response.read().decode("utf-8"))
+def post_match(base_url: str, token: str, filename: str, payload: bytes) -> dict:
+    def operation() -> dict:
+        request = urllib.request.Request(
+            base_url.rstrip("/") + "/api/admin/ingest/cricsheet-match",
+            data=payload,
+            headers={
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+                "X-Cricsheet-Filename": Path(filename).name,
+                "User-Agent": "Leo-Sports-Intelligence/phase-5",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=90) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise ValueError("Worker returned an unexpected success response")
+            return result
+    return request_with_retry(operation)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Import Cricsheet JSON matches into Leo Sports Intelligence.")
-    parser.add_argument("--base-url", default="https://leo-sports-intelligence.foraiusea.workers.dev")
+    parser.add_argument("--base-url", required=True, help="Your deployed Leo Worker URL, e.g. https://your-worker.example.workers.dev")
     parser.add_argument("--format", choices=ARCHIVES, default="all")
     parser.add_argument("--limit", type=int, default=0, help="Maximum matches to submit; 0 means all.")
-    parser.add_argument("--delay", type=float, default=0.25, help="Seconds between successful submissions.")
+    parser.add_argument("--delay", type=float, default=0.5, help="Seconds between successful submissions.")
     parser.add_argument("--keep-zip", action="store_true", help="Keep the downloaded ZIP in the current directory.")
     args = parser.parse_args()
 
     token = os.environ.get("LEO_INGESTION_TOKEN")
     if not token:
-        print("Set LEO_INGESTION_TOKEN in your environment; the token is never read from a file.", file=sys.stderr)
+        print("Set LEO_INGESTION_TOKEN in your environment; never paste it into chat or commit it.", file=sys.stderr)
         return 2
     if args.limit < 0 or args.delay < 0:
         parser.error("--limit and --delay cannot be negative")
+    if not args.base_url.startswith("https://"):
+        parser.error("--base-url must use HTTPS")
 
     archive_url = ARCHIVES[args.format]
     if args.keep_zip:
@@ -88,10 +96,10 @@ def main() -> int:
                     continue
                 payload = archive.read(entry)
                 try:
-                    result = post_match(args.base_url, token, payload)
+                    result = post_match(args.base_url, token, entry.filename, payload)
                     submitted += 1
                     imported += 1
-                    print(f"OK {submitted}: {entry.filename} — {result.get('deliveries', 0)} deliveries")
+                    print(f"OK {submitted}: {entry.filename} — {result.get('deliveries', 0)} deliveries; fixture {result.get('fixture_id')}")
                 except urllib.error.HTTPError as error:
                     detail = error.read().decode("utf-8", errors="replace")[:500]
                     if error.code == 401:
@@ -99,7 +107,7 @@ def main() -> int:
                         return 3
                     failed += 1
                     print(f"FAIL {entry.filename}: HTTP {error.code}: {detail}", file=sys.stderr)
-                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as error:
                     failed += 1
                     print(f"FAIL {entry.filename}: {error}", file=sys.stderr)
                 if args.delay:
@@ -108,8 +116,8 @@ def main() -> int:
         if temporary:
             temporary.cleanup()
 
-    print(f"Finished. Submitted/imported: {imported}; failed: {failed}; skipped: {skipped}.")
-    print("Check GET /api/admin/imports for StatsBomb job history; Cricsheet match responses are printed above.")
+    print(f"Finished. Successful submissions: {imported}; failed: {failed}; skipped: {skipped}.")
+    print("Re-running is safe: the source filename is used as the stable Cricsheet match key.")
     return 1 if failed else 0
 
 
