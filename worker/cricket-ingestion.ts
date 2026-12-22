@@ -56,7 +56,8 @@ export async function handleCricketIngestion(request:Request,env:Env):Promise<Re
  const info=parsed.info,teams=parsed.teams;
  const format=String(info?.match_type||"UNKNOWN").toUpperCase();
  const competition=String(info?.event?.name||info?.competition?.name||"Cricsheet");
- const externalId=String(info?.registry?.people?JSON.stringify(info.registry.people):info?.event?.match_number||`${competition}-${parsed.date}-${teams.join("-")}`);
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw));
+ const externalId=Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,"0")).join("");
  const home=teams[0],away=teams[1];
  const fixtureId=uid();
  await env.DB.prepare(`INSERT INTO fixtures(id,sport,competition,season,home_team,away_team,start_time,status,format,data_quality,external_id,source)
