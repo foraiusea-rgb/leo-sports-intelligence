@@ -25,7 +25,7 @@ function expectedGoals(target:Target,history:Match[],minTeam=3,minLeague=12){
 export async function runScheduledAnalysis(env:Env,slot:string,now=new Date()){
  const existing=await env.DB.prepare("SELECT id FROM prediction_runs WHERE scheduled_slot=?").bind(slot).first();
  if(existing)return {skipped:true,reason:"This scheduled slot already has a run."};
- const runId=uid(),started=now.toISOString(),slotStart=new Date(slot.replace(/-(\d{2}):(\d{2})$/,"T$1:$2:00Z"));
+ const runId=uid(),started=now.toISOString();
  const runInsert=await env.DB.prepare("INSERT OR IGNORE INTO prediction_runs(id,run_type,scheduled_slot,started_at,status,model_version,notes) VALUES(?,?,?,?,?,?,?)")
   .bind(runId,"SCHEDULED",slot,started,"STARTED","football-rolling-goals-poisson-0.1.0","Automatic pre-match research snapshots; historical goals-only model. Cricket deliberately withheld.").run();
  if((runInsert.meta?.changes||0)===0)return {skipped:true,reason:"Scheduled slot was claimed by another invocation."};
