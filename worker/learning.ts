@@ -49,3 +49,9 @@ export function compareModelRows(rows:EvaluationRow[],market:string,candidate:st
  if(cs.n<minFixtures||bs.n<minFixtures)throw new Error("Insufficient paired verified fixtures: "+Math.min(cs.n,bs.n)+"; minimum required is "+minFixtures+".");
  return {candidate,baseline,pairedFixtures:Math.min(cs.n,bs.n),candidateBrier:cs.brier,baselineBrier:bs.brier,candidateLogLoss:cs.logLoss,baselineLogLoss:bs.logLoss,candidateWins:cs.brier<bs.brier&&cs.logLoss<bs.logLoss};
 }
+
+export interface PromotionCandidate {model_version:string;sport:string;market_family:string;status:string;}
+export interface PromotionEvidence {candidate_version:string;baseline_version:string;sport:string;market:string;sample_size:number;candidate_wins:number;}
+export function isPromotionEligible(candidate:PromotionCandidate|null,evidence:PromotionEvidence|null,version:string,baseline:string,sport:string,market:string):boolean{
+ return Boolean(candidate&&evidence&&version!==baseline&&candidate.model_version===version&&candidate.sport===sport&&candidate.market_family===market&&candidate.status==="CANDIDATE"&&evidence.candidate_version===version&&evidence.baseline_version===baseline&&evidence.sport===sport&&evidence.market===market&&Number(evidence.candidate_wins)===1&&Number(evidence.sample_size)>=100);
+}
